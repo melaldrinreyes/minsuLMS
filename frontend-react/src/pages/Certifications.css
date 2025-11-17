@@ -1,0 +1,142 @@
+.certifications-page {
+  padding: 2rem;
+  max-width: 1400px;
+  margin: 0 auto;
+  width: 100%;
+  box-sizing: border-box;
+  background: #f8fafc;
+  min-height: calc(100vh - 200px);
+}
+
+.certifications-header {
+  text-align: center;
+  margin-bottom: 3rem;
+}
+
+.certifications-header h1 {
+  margin: 0 0 0.5rem;
+  color: #1e293b;
+  font-size: 2.5rem;
+}
+
+.certifications-header p {
+  color: #666;
+  font-size: 1.1rem;
+}
+
+.certification-category {
+  margin-bottom: 3rem;
+}
+
+.certification-category h2 {
+  margin: 0 0 1.5rem;
+  color: #1e293b;
+  font-size: 1.75rem;
+}
+
+.certifications-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+  gap: 2rem;
+}
+
+.certification-card {
+  background: white;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  transition: transform 0.2s;
+}
+
+.certification-card:hover {
+  transform: translateY(-4px);
+}
+
+.cert-header {
+  background: linear-gradient(135deg, #1565c0 0%, #1976d2 100%);
+  padding: 2rem;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.cert-badge {
+  width: 120px;
+  height: 120px;
+  object-fit: contain;
+}
+
+.cert-badge-placeholder {
+  width: 120px;
+  height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+}
+
+.cert-content {
+  padding: 1.5rem;
+}
+
+.cert-content h3 {
+  margin: 0 0 0.5rem;
+  color: #1a1f35;
+  font-size: 1.35rem;
+}
+
+.cert-code {
+  display: inline-block;
+  padding: 0.25rem 0.75rem;
+  background: #e0e0e0;
+  color: #666;
+  border-radius: 12px;
+  font-size: 0.85rem;
+  margin-bottom: 0.5rem;
+  font-weight: 600;
+}
+
+.cert-level {
+  display: inline-block;
+  padding: 0.25rem 0.75rem;
+  background: #e8f5e9;
+  color: #2e7d32;
+  border-radius: 12px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  margin-left: 0.5rem;
+}
+
+.cert-description {
+  color: #666;
+  line-height: 1.6;
+  margin: 1rem 0;
+}
+
+.cert-details {
+  padding: 1rem 0;
+  border-top: 1px solid #e0e0e0;
+  border-bottom: 1px solid #e0e0e0;
+  margin: 1rem 0;
+}
+
+.detail-item {
+  margin-bottom: 0.5rem;
+  color: #666;
+}
+
+.detail-item:last-child {
+  margin-bottom: 0;
+}
+
+.detail-item strong {
+  color: #333;
+}
+
+.cert-courses {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #667eea;
+  font-weight: 600;
+}
