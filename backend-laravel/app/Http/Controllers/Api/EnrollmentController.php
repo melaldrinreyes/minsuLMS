@@ -74,10 +74,11 @@ class EnrollmentController extends Controller
         $enrollment = Enrollment::with([
             'course.modules.lessons' => function($query) {
                 $query->with(['sections' => function($q) {
-                    $q->with('quiz.questions.answers')->orderBy('order');
+                    $q->with(['quiz' => function($quiz) {
+                        $quiz->with('questions.answers');
+                    }])->orderBy('order');
                 }]);
             },
-            'course.modules.lessons.quiz.questions.answers',
             'progress.lesson'
         ])->findOrFail($id);
 
@@ -116,6 +117,87 @@ class EnrollmentController extends Controller
 
         return response()->json([
             'message' => 'Successfully unenrolled from course'
+        ]);
+    }
+
+    /**
+     * Update screen time for enrollment.
+     */
+    public function updateScreenTime(Request $request, $enrollmentId)
+    {
+        $enrollment = Enrollment::findOrFail($enrollmentId);
+
+        if ($enrollment->user_id !== auth()->id()) {
+            abort(403, 'Unauthorized');
+        }
+
+        $validated = $request->validate([
+            'seconds' => 'required|integer|min:1|max:3600', // Max 1 hour per update
+        ]);
+
+        $enrollment->increment('total_screen_time', $validated['seconds']);
+        $enrollment->update([
+            'last_activity_at' => now(),
+            'is_active' => true
+        ]);
+
+        return response()->json([
+            'total_screen_time' => $enrollment->total_screen_time,
+            'last_activity_at' => $enrollment->last_activity_at
+        ]);
+    }
+
+    /**
+     * Update activity status (active/inactive).
+     */
+    public function updateActivityStatus(Request $request, $enrollmentId)
+    {
+        $enrollment = Enrollment::findOrFail($enrollmentId);
+
+        if ($enrollment->user_id !== auth()->id()) {
+            abort(403, 'Unauthorized');
+        }
+
+        $validated = $request->validate([
+            'is_active' => 'required|boolean',
+        ]);
+
+        $enrollment->update([
+            'is_active' => $validated['is_active'],
+            'last_activity_at' => $validated['is_active'] ? now() : $enrollment->last_activity_at
+        ]);
+
+        return response()->json([
+            'is_active' => $enrollment->is_active,
+            'last_activity_at' => $enrollment->last_activity_at
+        ]);
+    }
+
+    /**
+     * Update continue learning position.
+     */
+    public function updateContinueLearning(Request $request, $enrollmentId)
+    {
+        $enrollment = Enrollment::findOrFail($enrollmentId);
+
+        if ($enrollment->user_id !== auth()->id()) {
+            abort(403, 'Unauthorized');
+        }
+
+        $validated = $request->validate([
+            'lesson_id' => 'required|exists:lessons,id',
+            'section_id' => 'nullable|exists:lesson_sections,id',
+        ]);
+
+        $enrollment->update([
+            'last_lesson_id' => $validated['lesson_id'],
+            'last_section_id' => $validated['section_id'] ?? null,
+            'last_activity_at' => now()
+        ]);
+
+        return response()->json([
+            'last_lesson_id' => $enrollment->last_lesson_id,
+            'last_section_id' => $enrollment->last_section_id
         ]);
     }
 }

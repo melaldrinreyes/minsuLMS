@@ -48,9 +48,9 @@ function AuthModal({ isOpen, onClose, defaultTab = 'login' }) {
       onClose();
       
       // Redirect based on role
-      if (user.role === 'admin') {
+      if (user && user.role === 'admin') {
         navigate('/admin/courses');
-      } else if (user.role === 'instructor') {
+      } else if (user && user.role === 'instructor') {
         navigate('/dashboard');
       } else {
         navigate('/dashboard');

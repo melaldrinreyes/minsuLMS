@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Search, Filter, Mail, Shield, Plus, Edit, Trash2, User, BookOpen, Award, TrendingUp } from 'lucide-react';
 import api from '../lib/api';
+import { useToast } from '../contexts/ToastContext';
 import './AdminPages.css';
 
 function AdminUsers() {
+  const toast = useToast();
   const [searchTerm, setSearchTerm] = useState('');
   const [filterRole, setFilterRole] = useState('all');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -43,24 +45,37 @@ function AdminUsers() {
 
   const createMutation = useMutation({
     mutationFn: async (data) => {
-      await api.post('/admin/users', data);
+      const response = await api.post('/admin/users', data);
+      return response.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries(['admin-users']);
       queryClient.invalidateQueries(['user-analytics']);
+      toast.success('User created successfully');
       setShowAddModal(false);
       resetForm();
+    },
+    onError: (error) => {
+      const message = error.response?.data?.message || 'Failed to create user';
+      toast.error(message);
     },
   });
 
   const updateMutation = useMutation({
     mutationFn: async ({ id, data }) => {
-      await api.put(`/admin/users/${id}`, data);
+      const response = await api.put(`/admin/users/${id}`, data);
+      return response.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries(['admin-users']);
+      toast.success('User updated successfully');
+      setShowAddModal(false);
       setSelectedUser(null);
       resetForm();
+    },
+    onError: (error) => {
+      const message = error.response?.data?.message || 'Failed to update user';
+      toast.error(message);
     },
   });
 
@@ -89,7 +104,12 @@ function AdminUsers() {
   const handleSubmit = (e) => {
     e.preventDefault();
     if (selectedUser) {
-      updateMutation.mutate({ id: selectedUser.id, data: formData });
+      // Remove password from update if empty
+      const updateData = { ...formData };
+      if (!updateData.password) {
+        delete updateData.password;
+      }
+      updateMutation.mutate({ id: selectedUser.id, data: updateData });
     } else {
       createMutation.mutate(formData);
     }
@@ -187,7 +207,7 @@ function AdminUsers() {
             <tr>
               <th>User</th>
               <th>Role</th>
-              <th>Enrollments</th>
+              <th>Enrollments/Courses</th>
               <th>Completed</th>
               <th>Joined</th>
               <th>Status</th>
@@ -213,7 +233,12 @@ function AdminUsers() {
                     {user.role}
                   </span>
                 </td>
-                <td>{user.enrollments_count || 0}</td>
+                <td>
+                  {user.role === 'instructor' 
+                    ? `${user.courses_count || 0} courses`
+                    : `${user.enrollments_count || 0} enrollments`
+                  }
+                </td>
                 <td>{user.completed_courses_count || 0}</td>
                 <td>{new Date(user.created_at).toLocaleDateString()}</td>
                 <td>

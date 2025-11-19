@@ -14,6 +14,9 @@ class Progress extends Model
         'status',
         'time_spent',
         'video_progress',
+        'video_position',
+        'video_duration',
+        'video_completed',
         'completed_sections',
         'started_at',
         'completed_at'
@@ -22,7 +25,8 @@ class Progress extends Model
     protected $casts = [
         'started_at' => 'datetime',
         'completed_at' => 'datetime',
-        'completed_sections' => 'array'
+        'completed_sections' => 'array',
+        'video_completed' => 'boolean'
     ];
 
     public function user(): BelongsTo

@@ -50,6 +50,9 @@ Route::middleware('auth:sanctum')->group(function () {
     // Progress tracking
     Route::post('/progress/lesson', [ProgressController::class, 'updateLessonProgress']);
     Route::post('/progress/section', [ProgressController::class, 'updateSectionProgress']);
+    Route::post('/progress/video', [ProgressController::class, 'updateVideoProgress']);
+    Route::post('/progress/section-time', [ProgressController::class, 'updateSectionTime']);
+    Route::get('/progress/section/{sectionId}', [ProgressController::class, 'getSectionProgress']);
     Route::get('/progress/enrollment/{enrollmentId}', [ProgressController::class, 'getEnrollmentProgress']);
     
     // Certificates
@@ -69,19 +72,17 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/bookmarks/toggle', [BookmarkController::class, 'toggle']);
     Route::get('/bookmarks/check/{lessonId}', [BookmarkController::class, 'check']);
     
+    // Screen Time Tracking
+    Route::post('/enrollments/{enrollmentId}/update-screen-time', [EnrollmentController::class, 'updateScreenTime']);
+    Route::post('/enrollments/{enrollmentId}/activity-status', [EnrollmentController::class, 'updateActivityStatus']);
+    Route::post('/enrollments/{enrollmentId}/continue-learning', [EnrollmentController::class, 'updateContinueLearning']);
+    
     // Quizzes
-    Route::get('/test-auth', function() {
-        return response()->json([
-            'authenticated' => auth()->check(),
-            'user_id' => auth()->id(),
-            'user' => auth()->user()
-        ]);
-    });
-    Route::apiResource('quizzes', QuizController::class);
+    Route::get('/quizzes', [QuizController::class, 'index']);
+    Route::get('/quizzes/{quiz}', [QuizController::class, 'show']);
     Route::post('/quizzes/{quiz}/submit', [QuizController::class, 'submitQuiz']);
-    Route::get('/quizzes/{quiz}/results', [QuizController::class, 'getResults']);
-    Route::get('/quizzes/{quiz}/attempts', [QuizController::class, 'getQuizAttempts']);
     Route::get('/quizzes/{quiz}/my-attempt', [QuizController::class, 'getMyAttempt']);
+    Route::get('/quizzes/{quiz}/attempts', [QuizController::class, 'getQuizAttempts']);
     
     // Labs
     Route::apiResource('labs', LabController::class);
@@ -92,9 +93,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('role:admin,instructor')->group(function () {
         Route::apiResource('courses', CourseController::class)->except(['index', 'show']);
         
-        // Quiz questions and answers management
-        Route::post('/quizzes/questions', [QuizController::class, 'storeQuestion']);
-        Route::post('/quizzes/questions/answers', [QuizController::class, 'storeAnswer']);
+        // Quiz management
+        Route::post('/quizzes', [QuizController::class, 'store']);
+        Route::put('/quizzes/{quiz}', [QuizController::class, 'update']);
+        Route::delete('/quizzes/{quiz}', [QuizController::class, 'destroy']);
         
         // Module management
         Route::get('/courses/{courseId}/modules', [ModuleController::class, 'index']);
@@ -131,6 +133,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/admin/users/{id}', [UserController::class, 'show']);
         Route::put('/admin/users/{id}', [UserController::class, 'update']);
         Route::delete('/admin/users/{id}', [UserController::class, 'destroy']);
+        Route::post('/admin/users/{userId}/transfer-courses', [UserController::class, 'transferCourses']);
         Route::get('/admin/analytics/users', [UserController::class, 'analytics']);
     });
 });

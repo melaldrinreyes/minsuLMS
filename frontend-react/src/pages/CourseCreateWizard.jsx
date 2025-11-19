@@ -51,7 +51,7 @@ function CourseCreateWizard() {
 
   // Step 2: Modules/Topics
   const [modules, setModules] = useState([
-    { id: Date.now(), title: '', description: '', estimated_hours: '', order: 1, lessons: [] }
+    { id: Date.now() + Math.random(), title: '', description: '', estimated_hours: '', order: 1, lessons: [] }
   ]);
 
   const createCourseMutation = useMutation({
@@ -132,53 +132,6 @@ function CourseCreateWizard() {
             }).then(async (lessonResponse) => {
               const createdLesson = lessonResponse.data;
               
-              // If it's a quiz, create the quiz and questions
-              if (lesson.type === 'quiz' && lesson.quiz_questions && lesson.quiz_questions.length > 0) {
-                const quizData = {
-                  lesson_id: createdLesson.id,
-                  title: lesson.title,
-                  description: lesson.content || '',
-                  time_limit: lesson.quiz_time_limit || null,
-                  passing_score: lesson.quiz_passing_score || 70,
-                  max_attempts: lesson.quiz_max_attempts || null,
-                  show_answers: lesson.quiz_show_answers || false,
-                  is_published: true,
-                };
-                
-                const quizResponse = await api.post('/quizzes', quizData);
-                const createdQuiz = quizResponse.data;
-                
-                // Create questions and answers
-                for (const question of lesson.quiz_questions) {
-                  if (question.question_text.trim()) {
-                    const questionData = {
-                      quiz_id: createdQuiz.id,
-                      question_text: question.question_text,
-                      question_type: question.question_type,
-                      points: question.points || 1,
-                      order: question.order,
-                    };
-                    
-                    const questionResponse = await api.post('/quizzes/questions', questionData);
-                    const createdQuestion = questionResponse.data;
-                    
-                    // Create answers
-                    if (question.answers && question.answers.length > 0) {
-                      for (const answer of question.answers) {
-                        if (answer.answer_text.trim()) {
-                          await api.post('/quizzes/questions/answers', {
-                            question_id: createdQuestion.id,
-                            answer_text: answer.answer_text,
-                            is_correct: answer.is_correct || false,
-                            order: answer.order,
-                          });
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-              
               // If it's a lab, create the lab
               if (lesson.type === 'lab') {
                 await api.post('/labs', {
@@ -239,7 +192,7 @@ function CourseCreateWizard() {
 
   const addModule = () => {
     setModules([...modules, {
-      id: Date.now(),
+      id: Date.now() + Math.random(),
       title: '',
       description: '',
       estimated_hours: '',
@@ -261,7 +214,7 @@ function CourseCreateWizard() {
   const addLesson = (moduleIndex) => {
     const updated = [...modules];
     updated[moduleIndex].lessons.push({
-      id: Date.now(),
+      id: Date.now() + Math.random(),
       title: '',
       content: '',
       type: 'reading',
@@ -269,12 +222,6 @@ function CourseCreateWizard() {
       video_duration: '',
       order: (updated[moduleIndex].lessons?.length || 0) + 1,
       is_free_preview: false,
-      // Quiz fields
-      quiz_time_limit: '',
-      quiz_passing_score: '',
-      quiz_max_attempts: '',
-      quiz_show_answers: false,
-      quiz_questions: [],
       // Lab fields
       lab_duration: '',
       lab_difficulty: 'medium',
@@ -293,62 +240,6 @@ function CourseCreateWizard() {
   const updateLesson = (moduleIndex, lessonIndex, field, value) => {
     const updated = [...modules];
     updated[moduleIndex].lessons[lessonIndex][field] = value;
-    setModules(updated);
-  };
-
-  // Quiz question management
-  const addQuizQuestion = (moduleIndex, lessonIndex) => {
-    const updated = [...modules];
-    if (!updated[moduleIndex].lessons[lessonIndex].quiz_questions) {
-      updated[moduleIndex].lessons[lessonIndex].quiz_questions = [];
-    }
-    updated[moduleIndex].lessons[lessonIndex].quiz_questions.push({
-      id: Date.now(),
-      question_text: '',
-      question_type: 'multiple_choice',
-      points: 1,
-      order: updated[moduleIndex].lessons[lessonIndex].quiz_questions.length + 1,
-      answers: [
-        { id: Date.now() + 1, answer_text: '', is_correct: false, order: 1 },
-        { id: Date.now() + 2, answer_text: '', is_correct: false, order: 2 },
-      ]
-    });
-    setModules(updated);
-  };
-
-  const removeQuizQuestion = (moduleIndex, lessonIndex, questionIndex) => {
-    const updated = [...modules];
-    updated[moduleIndex].lessons[lessonIndex].quiz_questions.splice(questionIndex, 1);
-    setModules(updated);
-  };
-
-  const updateQuizQuestion = (moduleIndex, lessonIndex, questionIndex, field, value) => {
-    const updated = [...modules];
-    updated[moduleIndex].lessons[lessonIndex].quiz_questions[questionIndex][field] = value;
-    setModules(updated);
-  };
-
-  const addQuizAnswer = (moduleIndex, lessonIndex, questionIndex) => {
-    const updated = [...modules];
-    const question = updated[moduleIndex].lessons[lessonIndex].quiz_questions[questionIndex];
-    question.answers.push({
-      id: Date.now(),
-      answer_text: '',
-      is_correct: false,
-      order: question.answers.length + 1
-    });
-    setModules(updated);
-  };
-
-  const removeQuizAnswer = (moduleIndex, lessonIndex, questionIndex, answerIndex) => {
-    const updated = [...modules];
-    updated[moduleIndex].lessons[lessonIndex].quiz_questions[questionIndex].answers.splice(answerIndex, 1);
-    setModules(updated);
-  };
-
-  const updateQuizAnswer = (moduleIndex, lessonIndex, questionIndex, answerIndex, field, value) => {
-    const updated = [...modules];
-    updated[moduleIndex].lessons[lessonIndex].quiz_questions[questionIndex].answers[answerIndex][field] = value;
     setModules(updated);
   };
 
@@ -516,15 +407,20 @@ function CourseCreateWizard() {
               </div>
 
               <div className="form-group">
-                <label>Estimated Hours</label>
+                <label>Estimated Duration</label>
                 <input
                   type="number"
                   name="estimated_hours"
                   value={courseData.estimated_hours}
                   onChange={handleCourseChange}
                   min="1"
-                  placeholder="e.g., 40"
+                  placeholder="Auto-calculated from sections"
+                  disabled
+                  style={{ backgroundColor: '#f5f5f5', cursor: 'not-allowed' }}
                 />
+                <small style={{ display: 'block', marginTop: '5px', color: '#666', fontSize: '12px' }}>
+                  ℹ️ Total duration is automatically calculated from the estimated time of all sections in the course.
+                </small>
               </div>
             </div>
 
@@ -717,7 +613,6 @@ function CourseCreateWizard() {
                               >
                                 <option value="reading">Reading</option>
                                 <option value="video">Video</option>
-                                <option value="lab">Lab</option>
                                 <option value="quiz">Quiz</option>
                               </select>
                             </div>
@@ -741,239 +636,6 @@ function CourseCreateWizard() {
                                   value={lesson.video_duration}
                                   onChange={(e) => updateLesson(moduleIndex, lessonIndex, 'video_duration', e.target.value)}
                                   placeholder="e.g., 600"
-                                />
-                              </div>
-                            </div>
-                          )}
-
-                          {lesson.type === 'quiz' && (
-                            <div className="quiz-info-box">
-                              <p><strong>Quiz Settings:</strong></p>
-                              <div className="form-row">
-                                <div className="form-group">
-                                  <label>Time Limit (minutes)</label>
-                                  <input
-                                    type="number"
-                                    value={lesson.quiz_time_limit || ''}
-                                    onChange={(e) => updateLesson(moduleIndex, lessonIndex, 'quiz_time_limit', e.target.value)}
-                                    placeholder="e.g., 30"
-                                    min="1"
-                                  />
-                                </div>
-                                <div className="form-group">
-                                  <label>Passing Score (%)</label>
-                                  <input
-                                    type="number"
-                                    value={lesson.quiz_passing_score || ''}
-                                    onChange={(e) => updateLesson(moduleIndex, lessonIndex, 'quiz_passing_score', e.target.value)}
-                                    placeholder="e.g., 70"
-                                    min="0"
-                                    max="100"
-                                  />
-                                </div>
-                                <div className="form-group">
-                                  <label>Max Attempts</label>
-                                  <input
-                                    type="number"
-                                    value={lesson.quiz_max_attempts || ''}
-                                    onChange={(e) => updateLesson(moduleIndex, lessonIndex, 'quiz_max_attempts', e.target.value)}
-                                    placeholder="e.g., 3"
-                                    min="1"
-                                  />
-                                </div>
-                              </div>
-                              <div className="form-group-checkbox">
-                                <label>
-                                  <input
-                                    type="checkbox"
-                                    checked={lesson.quiz_show_answers || false}
-                                    onChange={(e) => updateLesson(moduleIndex, lessonIndex, 'quiz_show_answers', e.target.checked)}
-                                  />
-                                  <span>Show correct answers after completion</span>
-                                </label>
-                              </div>
-
-                              {/* Quiz Questions Builder */}
-                              <div className="quiz-questions-section">
-                                <div className="section-header" style={{marginTop: '1.5rem'}}>
-                                  <h4>Quiz Questions</h4>
-                                  <button
-                                    type="button"
-                                    onClick={() => addQuizQuestion(moduleIndex, lessonIndex)}
-                                    className="btn-primary btn-small"
-                                  >
-                                    <Plus size={14} />
-                                    Add Question
-                                  </button>
-                                </div>
-
-                                {lesson.quiz_questions && lesson.quiz_questions.length > 0 ? (
-                                  <div className="questions-list">
-                                    {lesson.quiz_questions.map((question, qIndex) => (
-                                      <div key={question.id} className="question-builder-item">
-                                        <div className="question-header">
-                                          <span>Question {qIndex + 1}</span>
-                                          <button
-                                            type="button"
-                                            onClick={() => removeQuizQuestion(moduleIndex, lessonIndex, qIndex)}
-                                            className="btn-icon btn-danger"
-                                          >
-                                            <Trash2 size={14} />
-                                          </button>
-                                        </div>
-
-                                        <div className="form-group">
-                                          <label>Question Text *</label>
-                                          <textarea
-                                            value={question.question_text}
-                                            onChange={(e) => updateQuizQuestion(moduleIndex, lessonIndex, qIndex, 'question_text', e.target.value)}
-                                            rows="2"
-                                            placeholder="Enter your question here..."
-                                            required
-                                          />
-                                        </div>
-
-                                        <div className="form-row">
-                                          <div className="form-group">
-                                            <label>Question Type</label>
-                                            <select
-                                              value={question.question_type}
-                                              onChange={(e) => updateQuizQuestion(moduleIndex, lessonIndex, qIndex, 'question_type', e.target.value)}
-                                            >
-                                              <option value="multiple_choice">Multiple Choice</option>
-                                              <option value="true_false">True/False</option>
-                                              <option value="short_answer">Short Answer</option>
-                                            </select>
-                                          </div>
-                                          <div className="form-group">
-                                            <label>Points</label>
-                                            <input
-                                              type="number"
-                                              value={question.points}
-                                              onChange={(e) => updateQuizQuestion(moduleIndex, lessonIndex, qIndex, 'points', e.target.value)}
-                                              min="1"
-                                              placeholder="1"
-                                            />
-                                          </div>
-                                        </div>
-
-                                        {/* Answers Section */}
-                                        {(question.question_type === 'multiple_choice' || question.question_type === 'true_false') && (
-                                          <div className="answers-section">
-                                            <div className="answers-header">
-                                              <label>Answer Choices</label>
-                                              {question.question_type === 'multiple_choice' && (
-                                                <button
-                                                  type="button"
-                                                  onClick={() => addQuizAnswer(moduleIndex, lessonIndex, qIndex)}
-                                                  className="btn-secondary btn-small"
-                                                >
-                                                  <Plus size={12} />
-                                                  Add Answer
-                                                </button>
-                                              )}
-                                            </div>
-
-                                            {question.answers.map((answer, aIndex) => (
-                                              <div key={answer.id} className="answer-item">
-                                                <div className="answer-correct-checkbox">
-                                                  <input
-                                                    type={question.question_type === 'multiple_choice' ? 'radio' : 'checkbox'}
-                                                    name={`correct-${moduleIndex}-${lessonIndex}-${qIndex}`}
-                                                    checked={answer.is_correct}
-                                                    onChange={(e) => {
-                                                      // For multiple choice, uncheck all others
-                                                      if (question.question_type === 'multiple_choice') {
-                                                        const updated = [...modules];
-                                                        updated[moduleIndex].lessons[lessonIndex].quiz_questions[qIndex].answers.forEach((a, i) => {
-                                                          a.is_correct = i === aIndex;
-                                                        });
-                                                        setModules(updated);
-                                                      } else {
-                                                        updateQuizAnswer(moduleIndex, lessonIndex, qIndex, aIndex, 'is_correct', e.target.checked);
-                                                      }
-                                                    }}
-                                                  />
-                                                </div>
-                                                <input
-                                                  type="text"
-                                                  value={answer.answer_text}
-                                                  onChange={(e) => updateQuizAnswer(moduleIndex, lessonIndex, qIndex, aIndex, 'answer_text', e.target.value)}
-                                                  placeholder={`Answer ${aIndex + 1}`}
-                                                  className="answer-input"
-                                                />
-                                                {question.question_type === 'multiple_choice' && question.answers.length > 2 && (
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => removeQuizAnswer(moduleIndex, lessonIndex, qIndex, aIndex)}
-                                                    className="btn-icon btn-danger"
-                                                  >
-                                                    <X size={14} />
-                                                  </button>
-                                                )}
-                                              </div>
-                                            ))}
-                                            <small style={{display: 'block', marginTop: '5px', color: '#666'}}>
-                                              {question.question_type === 'multiple_choice' 
-                                                ? 'Select the correct answer by clicking the radio button' 
-                                                : 'Check the correct answer'}
-                                            </small>
-                                          </div>
-                                        )}
-                                      </div>
-                                    ))}
-                                  </div>
-                                ) : (
-                                  <div className="empty-questions">
-                                    <p>No questions added yet. Click "Add Question" to create one.</p>
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          )}
-
-                          {lesson.type === 'lab' && (
-                            <div className="lab-info-box">
-                              <p><strong>Lab Settings:</strong></p>
-                              <div className="form-row">
-                                <div className="form-group">
-                                  <label>Estimated Duration (minutes)</label>
-                                  <input
-                                    type="number"
-                                    value={lesson.lab_duration || ''}
-                                    onChange={(e) => updateLesson(moduleIndex, lessonIndex, 'lab_duration', e.target.value)}
-                                    placeholder="e.g., 60"
-                                    min="1"
-                                  />
-                                </div>
-                                <div className="form-group">
-                                  <label>Difficulty</label>
-                                  <select
-                                    value={lesson.lab_difficulty || 'medium'}
-                                    onChange={(e) => updateLesson(moduleIndex, lessonIndex, 'lab_difficulty', e.target.value)}
-                                  >
-                                    <option value="easy">Easy</option>
-                                    <option value="medium">Medium</option>
-                                    <option value="hard">Hard</option>
-                                  </select>
-                                </div>
-                              </div>
-                              <div className="form-group">
-                                <label>Lab Instructions</label>
-                                <textarea
-                                  value={lesson.lab_instructions || ''}
-                                  onChange={(e) => updateLesson(moduleIndex, lessonIndex, 'lab_instructions', e.target.value)}
-                                  rows="4"
-                                  placeholder="Detailed instructions for completing this lab exercise..."
-                                />
-                              </div>
-                              <div className="form-group">
-                                <label>Required Tools/Software</label>
-                                <input
-                                  type="text"
-                                  value={lesson.lab_requirements || ''}
-                                  onChange={(e) => updateLesson(moduleIndex, lessonIndex, 'lab_requirements', e.target.value)}
-                                  placeholder="e.g., Packet Tracer, GNS3, Virtual Box"
                                 />
                               </div>
                             </div>

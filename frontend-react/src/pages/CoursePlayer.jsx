@@ -1,27 +1,56 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useParams, useNavigate } from 'react-router-dom';
-import { CheckCircle, Circle, Play, BookOpen, FileText, AlertCircle, Bookmark, BookmarkCheck, StickyNote, X, Save, Plus } from 'lucide-react';
+import { CheckCircle, Circle, Play, BookOpen, FileText, AlertCircle, Bookmark, BookmarkCheck, StickyNote, X, Save, Plus, Settings, Maximize, Volume2, SkipForward, SkipBack } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useScreenTimeTracker } from '../hooks/useScreenTimeTracker';
 import api from '../lib/api';
 import Quiz from '../components/Quiz';
+import ScreenTimeIndicator from '../components/ScreenTimeIndicator';
 import './CoursePlayer.css';
+
+const API_BASE_URL = import.meta.env.VITE_API_URL?.replace('/api', '') || 'http://localhost:8000';
 
 function CoursePlayer() {
   const { enrollmentId } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
   const [selectedLesson, setSelectedLesson] = useState(null);
-  const [selectedSection, setSelectedSection] = useState(null);
   const [existingAttempt, setExistingAttempt] = useState(null);
   const [expandedModules, setExpandedModules] = useState(new Set());
-  const [videoProgress, setVideoProgress] = useState(0);
-  const [videoDuration, setVideoDuration] = useState(0);
-  const [videoWatched, setVideoWatched] = useState(false);
+  const [videoProgress, setVideoProgress] = useState({});
+  const [videoDuration, setVideoDuration] = useState({});
+  const [videoWatched, setVideoWatched] = useState({});
   const [showNotes, setShowNotes] = useState(false);
   const [noteContent, setNoteContent] = useState('');
   const [isBookmarked, setIsBookmarked] = useState(false);
+  const [currentSectionIndex, setCurrentSectionIndex] = useState(0);
+  const [sectionTimeSpent, setSectionTimeSpent] = useState({}); // Track time per section
+  const [currentSectionStartTime, setCurrentSectionStartTime] = useState(null);
+  const [playbackSpeed, setPlaybackSpeed] = useState(1);
+  const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+  const videoRefs = useRef({});
+  const sectionRefs = useRef([]);
   const queryClient = useQueryClient();
+
+  // Screen time tracking - only for students
+  const { isActive, formatTime } = useScreenTimeTracker(
+    enrollmentId, 
+    user?.role === 'student'
+  );
+
+  // Helper function to get full video URL
+  const getVideoUrl = (url) => {
+    if (!url) return null;
+    
+    // If it's a relative path (starts with /storage), prepend API base URL
+    if (url.startsWith('/storage')) {
+      return `${API_BASE_URL}${url}`;
+    }
+    
+    // Otherwise return as is (external URLs)
+    return url;
+  };
 
   // Helper function to get embed URL from various video platforms
   const getEmbedUrl = (url) => {
@@ -52,6 +81,27 @@ function CoursePlayer() {
       return response.data;
     },
   });
+
+  // Load all saved section times from localStorage on mount
+  useEffect(() => {
+    if (!enrollment?.course?.modules) return;
+
+    const savedTimes = {};
+    enrollment.course.modules.forEach(module => {
+      module.lessons?.forEach(lesson => {
+        lesson.sections?.forEach(section => {
+          const savedTime = localStorage.getItem(`section_time_${section.id}`);
+          if (savedTime) {
+            savedTimes[section.id] = parseInt(savedTime, 10);
+          }
+        });
+      });
+    });
+
+    if (Object.keys(savedTimes).length > 0) {
+      setSectionTimeSpent(prev => ({ ...prev, ...savedTimes }));
+    }
+  }, [enrollment]);
 
   const progressMutation = useMutation({
     mutationFn: async ({ lessonId, status }) => {
@@ -142,11 +192,15 @@ function CoursePlayer() {
   const handleSaveNote = () => {
     if (!noteContent.trim()) return;
     
+    // Get the current section based on currentSectionIndex
+    const currentSection = selectedLesson?.sections?.[currentSectionIndex];
+    
     createNoteMutation.mutate({
       lesson_id: selectedLesson.id,
+      section_id: currentSection?.id || null,
       enrollment_id: enrollmentId,
       content: noteContent,
-      video_timestamp: Math.floor(videoProgress)
+      video_timestamp: currentSection ? Math.floor(videoProgress[currentSection.id] || 0) : 0
     });
   };
 
@@ -154,24 +208,13 @@ function CoursePlayer() {
 
   const handleLessonClick = async (lesson) => {
     setSelectedLesson(lesson);
-    setSelectedSection(null);
     setExistingAttempt(null);
-    setVideoProgress(0);
+    setVideoProgress({});
+    setVideoDuration({});
+    setVideoWatched({});
+    setCurrentSectionIndex(0);
     setVideoDuration(0);
     setVideoWatched(false);
-    
-    // Check if quiz has existing attempt
-    if (lesson.type === 'quiz' && lesson.quiz) {
-      try {
-        const { data } = await api.get(`/quizzes/${lesson.quiz.id}/my-attempt`);
-        if (data.attempt) {
-          setExistingAttempt(data.attempt);
-          return;
-        }
-      } catch (error) {
-        // No existing attempt, continue
-      }
-    }
     
     if (!getLessonProgress(lesson.id)) {
       progressMutation.mutate({
@@ -181,51 +224,128 @@ function CoursePlayer() {
     }
   };
 
-  const handleSectionClick = async (section, lesson) => {
-    setSelectedLesson(lesson);
-    setSelectedSection(section);
-    setExistingAttempt(null);
-    setVideoProgress(0);
-    setVideoDuration(0);
-    setVideoWatched(false);
-    
-    // Check if quiz section has existing attempt
-    if (section.type === 'quiz' && section.quiz) {
-      try {
-        const { data } = await api.get(`/quizzes/${section.quiz.id}/my-attempt`);
-        if (data.attempt) {
-          console.log('📝 Found existing quiz attempt:', data.attempt);
-          setExistingAttempt(data.attempt);
-        }
-      } catch (error) {
-        console.log('No existing attempt found');
-      }
-    }
-  };
+  // Intersection Observer for auto-advancing sections
+  useEffect(() => {
+    if (!selectedLesson || !selectedLesson.sections || selectedLesson.sections.length === 0) return;
 
-  const handleVideoTimeUpdate = (e) => {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+            const sectionIndex = parseInt(entry.target.dataset.sectionIndex);
+            const section = selectedLesson.sections[sectionIndex];
+            
+            setCurrentSectionIndex(sectionIndex);
+            
+            // Auto-mark text sections as complete when scrolled into view
+            if (section && section.type === 'text' && !isSectionCompleted(section.id, selectedLesson.id)) {
+              setTimeout(() => {
+                sectionProgressMutation.mutate({
+                  sectionId: section.id,
+                  lessonId: selectedLesson.id,
+                });
+              }, 2000); // 2 second delay to ensure they're actually viewing
+            }
+          }
+        });
+      },
+      {
+        threshold: 0.5, // Trigger when 50% of section is visible
+        rootMargin: '-100px 0px -100px 0px' // Add some margin to trigger earlier
+      }
+    );
+
+    // Observe all section elements
+    sectionRefs.current.forEach((ref) => {
+      if (ref) observer.observe(ref);
+    });
+
+    return () => observer.disconnect();
+  }, [selectedLesson, sectionProgressMutation]);
+
+  // Track time spent per section (Udemy-style: pause when inactive, don't reset)
+  useEffect(() => {
+    if (!selectedLesson) return;
+    
+    const currentSection = selectedLesson.sections?.[currentSectionIndex];
+    if (!currentSection) return;
+
+    // Load saved time from localStorage on mount
+    const savedTime = localStorage.getItem(`section_time_${currentSection.id}`);
+    if (savedTime && !sectionTimeSpent[currentSection.id]) {
+      setSectionTimeSpent(prev => ({
+        ...prev,
+        [currentSection.id]: parseInt(savedTime, 10)
+      }));
+    }
+
+    // Only run interval when page is active
+    if (!isActive) return;
+
+    const interval = setInterval(() => {
+      setSectionTimeSpent(prev => {
+        const newTime = (prev[currentSection.id] || 0) + 1;
+        // Save to localStorage every second
+        localStorage.setItem(`section_time_${currentSection.id}`, newTime.toString());
+        return {
+          ...prev,
+          [currentSection.id]: newTime
+        };
+      });
+    }, 1000); // Update every second
+
+    return () => {
+      clearInterval(interval);
+      // Don't reset time when cleaning up - keeps accumulated time
+    };
+  }, [currentSectionIndex, selectedLesson, isActive]);
+
+  const handleVideoTimeUpdate = (sectionId) => (e) => {
     const video = e.target;
-    setVideoProgress(video.currentTime);
-    setVideoDuration(video.duration);
+    setVideoProgress(prev => ({ ...prev, [sectionId]: video.currentTime }));
+    setVideoDuration(prev => ({ ...prev, [sectionId]: video.duration }));
     
     // Mark as watched if 90% or more of video is watched
     const watchPercentage = (video.currentTime / video.duration) * 100;
-    if (watchPercentage >= 90 && !videoWatched) {
-      setVideoWatched(true);
+    if (watchPercentage >= 90 && !videoWatched[sectionId]) {
+      setVideoWatched(prev => ({ ...prev, [sectionId]: true }));
       
       // Auto-mark as complete when video reaches 90%
-      if (selectedSection) {
-        sectionProgressMutation.mutate({
-          sectionId: selectedSection.id,
-          lessonId: selectedLesson.id,
-        });
-      } else if (selectedLesson) {
-        progressMutation.mutate({
-          lessonId: selectedLesson.id,
-          status: 'completed',
-        });
-      }
+      sectionProgressMutation.mutate({
+        sectionId: sectionId,
+        lessonId: selectedLesson.id,
+      });
     }
+  };
+
+  const changePlaybackSpeed = (speed) => {
+    setPlaybackSpeed(speed);
+    setShowSpeedMenu(false);
+    
+    // Apply speed to all video elements
+    Object.values(videoRefs.current).forEach(video => {
+      if (video) video.playbackRate = speed;
+    });
+  };
+
+  const toggleFullscreen = (sectionId) => {
+    const videoElement = videoRefs.current[sectionId];
+    if (!videoElement) return;
+
+    if (!document.fullscreenElement) {
+      videoElement.requestFullscreen().catch(err => {
+        console.error('Error attempting to enable fullscreen:', err);
+      });
+    } else {
+      document.exitFullscreen();
+    }
+  };
+
+  const skipVideo = (sectionId, seconds) => {
+    const videoElement = videoRefs.current[sectionId];
+    if (!videoElement) return;
+    
+    videoElement.currentTime = Math.max(0, Math.min(videoElement.currentTime + seconds, videoElement.duration));
   };
 
   const toggleModule = (moduleId) => {
@@ -243,10 +363,12 @@ function CoursePlayer() {
 
 
   const handleMarkComplete = () => {
-    if (selectedSection) {
-      // Mark section as complete
+    const currentSection = selectedLesson?.sections?.[currentSectionIndex];
+    
+    if (currentSection) {
+      // Mark current visible section as complete
       sectionProgressMutation.mutate({
-        sectionId: selectedSection.id,
+        sectionId: currentSection.id,
         lessonId: selectedLesson.id,
       });
     } else if (selectedLesson) {
@@ -294,6 +416,28 @@ function CoursePlayer() {
             </span>
           </div>
         </div>
+
+        {/* Screen Time Indicator */}
+        {user?.role === 'student' && (() => {
+          // Calculate total estimated time from all sections
+          let totalEstimatedMinutes = 0;
+          enrollment?.course?.modules?.forEach(module => {
+            module?.lessons?.forEach(lesson => {
+              lesson?.sections?.forEach(section => {
+                totalEstimatedMinutes += section.estimated_minutes || 0;
+              });
+            });
+          });
+          
+          return (
+            <ScreenTimeIndicator
+              totalScreenTime={enrollment?.total_screen_time || 0}
+              estimatedDuration={totalEstimatedMinutes / 60} // Convert to hours
+              isActive={isActive}
+              formatTime={formatTime}
+            />
+          );
+        })()}
 
         {/* Course Materials Section */}
         {enrollment?.course?.materials && enrollment.course.materials.length > 0 && (
@@ -352,7 +496,7 @@ function CoursePlayer() {
                 {module.lessons?.map((lesson) => {
                   const progress = getLessonProgress(lesson.id);
                   const isCompleted = progress?.status === 'completed';
-                  const isActive = selectedLesson?.id === lesson.id && !selectedSection;
+                  const isActive = selectedLesson?.id === lesson.id;
 
                   return (
                     <div key={lesson.id}>
@@ -367,8 +511,6 @@ function CoursePlayer() {
                             <CheckCircle size={20} />
                           ) : lesson.type === 'video' ? (
                             <Play size={20} />
-                          ) : lesson.type === 'quiz' ? (
-                            <BookOpen size={20} />
                           ) : (
                             <FileText size={20} />
                           )}
@@ -379,16 +521,28 @@ function CoursePlayer() {
                       {/* Display sections (subtopics) under each lesson - ALWAYS VISIBLE */}
                       {lesson.sections && lesson.sections.length > 0 && (
                         <div className="sections">
-                          {lesson.sections.map((section) => {
-                            const isSectionActive = selectedSection?.id === section.id;
+                          {lesson.sections.map((section, sectionIndex) => {
                             const isCompleted = isSectionCompleted(section.id, lesson.id);
+                            const isActive = selectedLesson?.id === lesson.id && currentSectionIndex === sectionIndex;
+                            const timeSpent = sectionTimeSpent[section.id] || 0;
+                            const estimatedMinutes = section.estimated_minutes || 0;
+                            const timeSpentMinutes = Math.floor(timeSpent / 60);
+                            const remainingMinutes = Math.max(0, estimatedMinutes - timeSpentMinutes);
+                            const progressPercent = estimatedMinutes > 0 ? Math.min(100, (timeSpentMinutes / estimatedMinutes) * 100) : 0;
+                            
                             return (
                               <div 
                                 key={section.id} 
-                                className={`section ${isSectionActive ? 'active' : ''} ${isCompleted ? 'completed' : ''}`}
+                                className={`section ${isActive ? 'active' : ''} ${isCompleted ? 'completed' : ''}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  handleSectionClick(section, lesson);
+                                  // Scroll to section instead of clicking
+                                  if (sectionRefs.current[sectionIndex]) {
+                                    sectionRefs.current[sectionIndex].scrollIntoView({ 
+                                      behavior: 'smooth', 
+                                      block: 'start' 
+                                    });
+                                  }
                                 }}
                               >
                                 <div className="section-icon">
@@ -398,7 +552,31 @@ function CoursePlayer() {
                                     <Circle size={14} />
                                   )}
                                 </div>
-                                <span className="section-title">{section.title}</span>
+                                <div className="section-info">
+                                  <span className="section-title">{section.title}</span>
+                                  {estimatedMinutes > 0 && (
+                                    <div className="section-time-track">
+                                      <div className="time-progress-bar">
+                                        <div 
+                                          className="time-progress-fill" 
+                                          style={{ width: `${progressPercent}%` }}
+                                        />
+                                      </div>
+                                      <span className="time-info">
+                                        {isCompleted ? (
+                                          <span className="time-completed">✓ Completed</span>
+                                        ) : remainingMinutes > 0 ? (
+                                          <span className="time-remaining">{remainingMinutes}min left</span>
+                                        ) : (
+                                          <span className="time-exceeded">Time met</span>
+                                        )}
+                                        {isActive && (
+                                          <span className="time-current"> • {timeSpentMinutes}/{estimatedMinutes}min</span>
+                                        )}
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
                               </div>
                             );
                           })}
@@ -429,14 +607,14 @@ function CoursePlayer() {
               </span>
               <span className="breadcrumb-separator">›</span>
               <span className="breadcrumb-item active">
-                {selectedSection ? selectedSection.title : selectedLesson.title}
+                {selectedLesson.title}
               </span>
             </div>
 
             <div className="lesson-header">
               <div className="lesson-header-left">
-                <h1>{selectedSection ? selectedSection.title : selectedLesson.title}</h1>
-                <span className="lesson-type">{selectedSection ? selectedSection.type : selectedLesson.type}</span>
+                <h1>{selectedLesson.title}</h1>
+                <span className="lesson-type">{selectedLesson.type}</span>
               </div>
               <div className="lesson-actions-header">
                 <button 
@@ -515,117 +693,208 @@ function CoursePlayer() {
             )}
 
             <div className="lesson-body">
-              {/* Show section content if a section is selected */}
-              {selectedSection ? (
-                <>
-                  {/* Quiz Section */}
-                  {selectedSection.type === 'quiz' && (
-                    <div className="quiz-section-container">
-                      {selectedSection.quiz ? (
-                        <Quiz
-                          quiz={selectedSection.quiz}
-                          onSubmit={async (answers) => {
-                            try {
-                              const { data } = await api.post(`/quizzes/${selectedSection.quiz.id}/submit`, {
-                                enrollment_id: enrollmentId,
-                                answers: answers
-                              });
-                              
-                              if (data.passed) {
-                                await progressMutation.mutateAsync({
-                                  lessonId: selectedLesson.id,
-                                  sectionId: selectedSection.id,
-                                  status: 'completed',
-                                });
-                              }
-                              
-                              queryClient.invalidateQueries(['enrollment', enrollmentId]);
-                              return data;
-                            } catch (error) {
-                              // Re-throw the error so Quiz component can handle it
-                              throw error;
-                            }
-                          }}
-                          existingAttempt={existingAttempt}
-                        />
-                      ) : (
-                        <div className="quiz-not-ready">
-                          <AlertCircle size={48} />
-                          <h3>Quiz Not Ready</h3>
-                          <p>The quiz for this section hasn't been created yet.</p>
-                          {(user?.role === 'instructor' || user?.role === 'admin') && (
-                            <button 
-                              className="btn-primary"
-                              onClick={() => navigate(`/quiz/create?lesson_id=${selectedLesson.id}&section_id=${selectedSection.id}&section_title=${encodeURIComponent(selectedSection.title)}`)}
-                            >
-                              <Plus size={20} />
-                              Create Quiz
-                            </button>
+              {/* Continuous scroll through all sections */}
+              {selectedLesson && selectedLesson.sections && selectedLesson.sections.length > 0 ? (
+                <div className="continuous-sections-container">
+                  {selectedLesson.sections.map((section, index) => (
+                    <div
+                      key={section.id}
+                      ref={(el) => (sectionRefs.current[index] = el)}
+                      data-section-index={index}
+                      className={`section-block ${currentSectionIndex === index ? 'active' : ''}`}
+                    >
+                      <div className="section-header">
+                        <h2 className="section-title">
+                          {isSectionCompleted(section.id, selectedLesson.id) ? (
+                            <CheckCircle className="section-icon completed" size={24} />
+                          ) : (
+                            <Circle className="section-icon" size={24} />
                           )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                
-                  {selectedSection.type === 'video' && selectedSection.video_url && (
-                    <>
-                      <div className="video-container">
-                        {selectedSection.video_url.includes('youtube.com') || 
-                         selectedSection.video_url.includes('youtu.be') ||
-                         selectedSection.video_url.includes('vimeo.com') ? (
-                          <iframe
-                            src={getEmbedUrl(selectedSection.video_url)}
-                            className="lesson-video"
-                            frameBorder="0"
-                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                            allowFullScreen
-                            title={selectedSection.title}
-                          />
-                        ) : (
-                          <video
-                            controls
-                            src={selectedSection.video_url}
-                            className="lesson-video"
-                            onTimeUpdate={handleVideoTimeUpdate}
-                            onLoadedMetadata={(e) => setVideoDuration(e.target.duration)}
-                          >
-                            Your browser does not support the video tag.
-                          </video>
-                        )}
+                          {section.title}
+                        </h2>
+                        <span className="section-type-badge">{section.type}</span>
                       </div>
+                    
+                      {/* Video Section */}
+                      {section.type === 'video' && (
+                        <>
+                          {!section.video_url ? (
+                            <div className="no-video-message" style={{
+                              padding: '40px',
+                              textAlign: 'center',
+                              background: '#f5f5f5',
+                              borderRadius: '8px',
+                              margin: '20px 0'
+                            }}>
+                              <p style={{ fontSize: '18px', color: '#666' }}>📹 No video available yet</p>
+                              <p style={{ fontSize: '14px', color: '#999' }}>The instructor hasn't uploaded a video for this section.</p>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="video-container">
+                                {section.video_url.includes('youtube.com') || 
+                                 section.video_url.includes('youtu.be') ||
+                                 section.video_url.includes('vimeo.com') ? (
+                                  <iframe
+                                    src={getEmbedUrl(section.video_url)}
+                                    className="lesson-video"
+                                    frameBorder="0"
+                                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                    allowFullScreen
+                                    title={section.title}
+                                  />
+                                ) : (
+                                  <video
+                                    ref={el => videoRefs.current[section.id] = el}
+                                    controls
+                                    src={getVideoUrl(section.video_url)}
+                                    className="lesson-video"
+                                    onTimeUpdate={handleVideoTimeUpdate(section.id)}
+                                    onLoadedMetadata={(e) => {
+                                      setVideoDuration(prev => ({ ...prev, [section.id]: e.target.duration }));
+                                      e.target.playbackRate = playbackSpeed;
+                                    }}
+                                  >
+                                    Your browser does not support the video tag.
+                                  </video>
+                                )}
+                              </div>
+
+                              {/* Video Controls */}
+                              {!(section.video_url.includes('youtube.com') || 
+                                  section.video_url.includes('youtu.be') ||
+                                  section.video_url.includes('vimeo.com')) && (
+                                <div className="video-controls">
+                                  <div className="control-group">
+                                    <button 
+                                      className="control-btn"
+                                      onClick={() => skipVideo(section.id, -10)}
+                                      title="Backward 10s"
+                                    >
+                                      <SkipBack size={18} />
+                                      <span>10s</span>
+                                    </button>
+
+                                    <button 
+                                      className="control-btn"
+                                      onClick={() => skipVideo(section.id, 10)}
+                                      title="Forward 10s"
+                                    >
+                                      <SkipForward size={18} />
+                                      <span>10s</span>
+                                    </button>
+                                    
+                                    <button 
+                                      className="control-btn"
+                                      onClick={() => setShowSpeedMenu(!showSpeedMenu)}
+                                      title="Playback Speed"
+                                    >
+                                      <Settings size={18} />
+                                      <span>{playbackSpeed}x</span>
+                                    </button>
+                                    
+                                    {showSpeedMenu && (
+                                      <div className="speed-menu">
+                                        {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map(speed => (
+                                          <button
+                                            key={speed}
+                                            onClick={() => changePlaybackSpeed(speed)}
+                                            className={`speed-option ${playbackSpeed === speed ? 'active' : ''}`}
+                                          >
+                                            {speed}x {speed === 1 && '(Normal)'}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+
+                                    <button 
+                                      className="control-btn"
+                                      onClick={() => toggleFullscreen(section.id)}
+                                      title="Fullscreen"
+                                    >
+                                      <Maximize size={18} />
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                          
+                          {/* Video Progress Indicator */}
+                          {videoDuration[section.id] > 0 && (
+                            <div className="video-progress-container">
+                              <div className="video-progress-bar">
+                                <div 
+                                  className="video-progress-fill"
+                                  style={{ width: `${(videoProgress[section.id] / videoDuration[section.id]) * 100}%` }}
+                                />
+                              </div>
+                              <div className="video-progress-info">
+                                <span className="video-time">
+                                  {Math.floor(videoProgress[section.id] / 60)}:{String(Math.floor(videoProgress[section.id] % 60)).padStart(2, '0')} / 
+                                  {Math.floor(videoDuration[section.id] / 60)}:{String(Math.floor(videoDuration[section.id] % 60)).padStart(2, '0')}
+                                </span>
+                                <span className="video-percentage">
+                                  {Math.floor((videoProgress[section.id] / videoDuration[section.id]) * 100)}% watched
+                                  {videoWatched[section.id] && <span className="video-completed"> ✓ Completed</span>}
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                            </>
+                          )}
+                        </>
+                      )}
                       
-                      {/* Video Progress Indicator */}
-                      {videoDuration > 0 && (
-                        <div className="video-progress-container">
-                          <div className="video-progress-bar">
-                            <div 
-                              className="video-progress-fill"
-                              style={{ width: `${(videoProgress / videoDuration) * 100}%` }}
-                            />
-                          </div>
-                          <div className="video-progress-info">
-                            <span className="video-time">
-                              {Math.floor(videoProgress / 60)}:{String(Math.floor(videoProgress % 60)).padStart(2, '0')} / 
-                              {Math.floor(videoDuration / 60)}:{String(Math.floor(videoDuration % 60)).padStart(2, '0')}
-                            </span>
-                            <span className="video-percentage">
-                              {Math.floor((videoProgress / videoDuration) * 100)}% watched
-                              {videoWatched && <span className="video-completed"> ✓ Completed</span>}
-                            </span>
-                          </div>
+                      {/* Quiz Section */}
+                      {section.type === 'quiz' && section.quiz && (
+                        <div className="quiz-section">
+                          <Quiz
+                            quiz={section.quiz}
+                            onSubmit={async (answers) => {
+                              try {
+                                const { data } = await api.post(`/quizzes/${section.quiz.id}/submit`, {
+                                  enrollment_id: enrollmentId,
+                                  answers: answers
+                                });
+                                
+                                if (data.passed) {
+                                  await progressMutation.mutateAsync({
+                                    lessonId: selectedLesson.id,
+                                    sectionId: section.id,
+                                    status: 'completed',
+                                  });
+                                }
+                                
+                                queryClient.invalidateQueries(['enrollment', enrollmentId]);
+                                return data;
+                              } catch (error) {
+                                throw error;
+                              }
+                            }}
+                            existingAttempt={existingAttempt}
+                          />
                         </div>
                       )}
-                    </>
-                  )}
-                  
-                  {selectedSection.content && (
-                    <div className="lesson-content">
-                      <div dangerouslySetInnerHTML={{ __html: selectedSection.content }} />
+                      
+                      {/* Show message if quiz section but no quiz data */}
+                      {section.type === 'quiz' && !section.quiz && (
+                        <div style={{padding: '2rem', textAlign: 'center', background: '#fff3cd', borderRadius: '8px'}}>
+                          <AlertCircle size={48} color="#856404" />
+                          <h3 style={{marginTop: '1rem', color: '#856404'}}>Quiz Not Yet Created</h3>
+                          <p style={{color: '#856404'}}>The instructor hasn't created this quiz yet. Please check back later.</p>
+                        </div>
+                      )}
+                      
+                      {/* Text Content */}
+                      {section.content && (
+                        <div className="lesson-content">
+                          <div dangerouslySetInnerHTML={{ __html: section.content }} />
+                        </div>
+                      )}
                     </div>
-                  )}
-                </>
+                  ))}
+                </div>
               ) : (
-                /* Show lesson content if no section is selected */
+                /* Show lesson content if no sections exist */
                 <>
                   {selectedLesson.type === 'video' && (selectedLesson.video_url || selectedLesson.video_file_url) ? (
                     <>
@@ -636,8 +905,8 @@ function CoursePlayer() {
                             controls
                             src={selectedLesson.video_file_url}
                             className="lesson-video"
-                            onTimeUpdate={handleVideoTimeUpdate}
-                            onLoadedMetadata={(e) => setVideoDuration(e.target.duration)}
+                            onTimeUpdate={handleVideoTimeUpdate(selectedLesson.id)}
+                            onLoadedMetadata={(e) => setVideoDuration(prev => ({ ...prev, [selectedLesson.id]: e.target.duration }))}
                           >
                             Your browser does not support the video tag.
                           </video>
@@ -657,8 +926,8 @@ function CoursePlayer() {
                             controls
                             src={selectedLesson.video_url}
                             className="lesson-video"
-                            onTimeUpdate={handleVideoTimeUpdate}
-                            onLoadedMetadata={(e) => setVideoDuration(e.target.duration)}
+                            onTimeUpdate={handleVideoTimeUpdate(selectedLesson.id)}
+                            onLoadedMetadata={(e) => setVideoDuration(prev => ({ ...prev, [selectedLesson.id]: e.target.duration }))}
                           >
                             Your browser does not support the video tag.
                           </video>
@@ -666,22 +935,22 @@ function CoursePlayer() {
                       </div>
                       
                       {/* Video Progress Indicator */}
-                      {videoDuration > 0 && (
+                      {videoDuration[selectedLesson.id] > 0 && (
                         <div className="video-progress-container">
                           <div className="video-progress-bar">
                             <div 
                               className="video-progress-fill"
-                              style={{ width: `${(videoProgress / videoDuration) * 100}%` }}
+                              style={{ width: `${(videoProgress[selectedLesson.id] / videoDuration[selectedLesson.id]) * 100}%` }}
                             />
                           </div>
                           <div className="video-progress-info">
                             <span className="video-time">
-                              {Math.floor(videoProgress / 60)}:{String(Math.floor(videoProgress % 60)).padStart(2, '0')} / 
-                              {Math.floor(videoDuration / 60)}:{String(Math.floor(videoDuration % 60)).padStart(2, '0')}
+                              {Math.floor(videoProgress[selectedLesson.id] / 60)}:{String(Math.floor(videoProgress[selectedLesson.id] % 60)).padStart(2, '0')} / 
+                              {Math.floor(videoDuration[selectedLesson.id] / 60)}:{String(Math.floor(videoDuration[selectedLesson.id] % 60)).padStart(2, '0')}
                             </span>
                             <span className="video-percentage">
-                              {Math.floor((videoProgress / videoDuration) * 100)}% watched
-                              {videoWatched && <span className="video-completed"> ✓ Completed</span>}
+                              {Math.floor((videoProgress[selectedLesson.id] / videoDuration[selectedLesson.id]) * 100)}% watched
+                              {videoWatched[selectedLesson.id] && <span className="video-completed"> ✓ Completed</span>}
                             </span>
                           </div>
                         </div>
@@ -692,30 +961,6 @@ function CoursePlayer() {
                       <p>No video URL provided for this lesson.</p>
                     </div>
                   ) : null}
-
-                  {/* Quiz Content */}
-                  {selectedLesson.type === 'quiz' && selectedLesson.quiz && (
-                    <Quiz
-                      quiz={selectedLesson.quiz}
-                      onSubmit={async (answers) => {
-                        const { data } = await api.post(`/quizzes/${selectedLesson.quiz.id}/submit`, {
-                          enrollment_id: enrollmentId,
-                          answers: answers
-                        });
-                        
-                        if (data.passed) {
-                          await progressMutation.mutateAsync({
-                            lessonId: selectedLesson.id,
-                            status: 'completed',
-                          });
-                        }
-                        
-                        queryClient.invalidateQueries(['enrollment', enrollmentId]);
-                        return data;
-                      }}
-                      existingAttempt={existingAttempt}
-                    />
-                  )}
 
                   {selectedLesson.content && (
                     <div className="lesson-content">
@@ -776,8 +1021,8 @@ function CoursePlayer() {
             </div>
 
             <div className="lesson-actions">
-              {selectedSection ? (
-                !isSectionCompleted(selectedSection.id, selectedLesson.id) && (
+              {selectedLesson?.sections?.[currentSectionIndex] ? (
+                !isSectionCompleted(selectedLesson.sections[currentSectionIndex].id, selectedLesson.id) && (
                   <button
                     onClick={handleMarkComplete}
                     disabled={sectionProgressMutation.isPending}

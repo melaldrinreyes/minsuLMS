@@ -17,8 +17,16 @@ function Login() {
     setLoading(true);
 
     try {
-      await login(email, password);
-      navigate('/dashboard');
+      const user = await login(email, password);
+      
+      // Redirect based on role
+      if (user && user.role === 'admin') {
+        navigate('/admin/courses');
+      } else if (user && user.role === 'instructor') {
+        navigate('/dashboard');
+      } else {
+        navigate('/dashboard');
+      }
     } catch (err) {
       setError(err.response?.data?.message || 'Login failed');
     } finally {

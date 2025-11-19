@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Progress;
+use App\Models\SectionProgress;
 use App\Models\Enrollment;
 use App\Models\Lesson;
 use Illuminate\Http\Request;
@@ -117,5 +118,94 @@ class ProgressController extends Controller
                 'status' => $progressPercentage === 100 ? 'completed' : 'active',
             ]);
         }
+    }
+
+    /**
+     * Update video progress (position and duration).
+     */
+    public function updateVideoProgress(Request $request)
+    {
+        $validated = $request->validate([
+            'lesson_id' => 'required|exists:lessons,id',
+            'enrollment_id' => 'required|exists:enrollments,id',
+            'video_position' => 'required|integer|min:0',
+            'video_duration' => 'required|integer|min:0',
+        ]);
+
+        $progress = Progress::updateOrCreate(
+            [
+                'user_id' => $request->user()->id,
+                'lesson_id' => $validated['lesson_id'],
+            ],
+            [
+                'enrollment_id' => $validated['enrollment_id'],
+                'status' => 'in_progress',
+            ]
+        );
+
+        $progress->update([
+            'video_position' => $validated['video_position'],
+            'video_duration' => $validated['video_duration'],
+            'video_completed' => $validated['video_position'] >= ($validated['video_duration'] * 0.9),
+        ]);
+
+        return response()->json($progress);
+    }
+
+    /**
+     * Update section time tracking.
+     */
+    public function updateSectionTime(Request $request)
+    {
+        $validated = $request->validate([
+            'section_id' => 'required|exists:lesson_sections,id',
+            'lesson_id' => 'required|exists:lessons,id',
+            'enrollment_id' => 'required|exists:enrollments,id',
+            'time_spent' => 'required|integer|min:1|max:3600', // Max 1 hour per update
+            'video_position' => 'nullable|integer|min:0',
+            'video_duration' => 'nullable|integer|min:0',
+        ]);
+
+        $sectionProgress = SectionProgress::updateOrCreate(
+            [
+                'user_id' => $request->user()->id,
+                'section_id' => $validated['section_id'],
+            ],
+            [
+                'enrollment_id' => $validated['enrollment_id'],
+                'lesson_id' => $validated['lesson_id'],
+                'started_at' => now(),
+            ]
+        );
+
+        // Increment time spent
+        $sectionProgress->increment('time_spent', $validated['time_spent']);
+        
+        // Update video progress if provided
+        if (isset($validated['video_position']) && isset($validated['video_duration'])) {
+            $sectionProgress->update([
+                'video_position' => $validated['video_position'],
+                'video_duration' => $validated['video_duration'],
+            ]);
+        }
+        
+        $sectionProgress->update([
+            'last_accessed_at' => now(),
+            'is_active' => true
+        ]);
+
+        return response()->json($sectionProgress);
+    }
+
+    /**
+     * Get section progress for a specific section.
+     */
+    public function getSectionProgress($sectionId)
+    {
+        $sectionProgress = SectionProgress::where('user_id', auth()->id())
+            ->where('section_id', $sectionId)
+            ->first();
+
+        return response()->json($sectionProgress);
     }
 }

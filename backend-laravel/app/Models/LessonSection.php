@@ -15,6 +15,7 @@ class LessonSection extends Model
         'type',
         'video_url',
         'video_duration',
+        'estimated_minutes',
         'resources',
         'order',
         'is_published'

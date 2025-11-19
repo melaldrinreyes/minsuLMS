@@ -7,6 +7,16 @@ import api from '../lib/api';
 import AuthModal from '../components/AuthModal';
 import './Home.css';
 
+const API_BASE_URL = import.meta.env.VITE_API_URL?.replace('/api', '') || 'http://localhost:8000';
+
+// Helper to get full image URL
+const getImageUrl = (url) => {
+  if (!url) return '/placeholder.jpg';
+  if (url.startsWith('http')) return url;
+  if (url.startsWith('/storage')) return `${API_BASE_URL}${url}`;
+  return url;
+};
+
 function Home() {
   const { user } = useAuth();
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -171,33 +181,46 @@ function Home() {
         <h2 className="section-title">Featured Courses</h2>
         <p className="section-subtitle">Start learning with our most popular courses</p>
         <div className="courses-grid">
-          {courses?.data?.map((course) => (
-            <div key={course.id} className="course-card-home">
-              <div className="course-thumbnail">
-                {course.thumbnail_url ? (
-                  <img src={course.thumbnail_url} alt={course.title} />
-                ) : (
-                  <div className="thumbnail-placeholder">
-                    <BookOpen size={48} />
-                  </div>
-                )}
-                <span className={`difficulty-badge ${course.difficulty_level}`}>
-                  {course.difficulty_level}
-                </span>
-              </div>
-              <div className="course-card-content">
-                <h3>{course.title}</h3>
-                <p>{course.description?.substring(0, 120)}...</p>
-                <div className="course-meta">
-                  <span><Clock size={16} /> {course.estimated_hours}h</span>
-                  <span><BarChart size={16} /> {course.modules_count || 0} modules</span>
+          {courses?.data?.map((course) => {
+            // Calculate total estimated time from sections
+            let totalEstimatedMinutes = 0;
+            course?.modules?.forEach(module => {
+              module?.lessons?.forEach(lesson => {
+                lesson?.sections?.forEach(section => {
+                  totalEstimatedMinutes += section.estimated_minutes || 0;
+                });
+              });
+            });
+            const estimatedHours = (totalEstimatedMinutes / 60).toFixed(1);
+            
+            return (
+              <div key={course.id} className="course-card-home">
+                <div className="course-thumbnail">
+                  {course.thumbnail_url ? (
+                    <img src={getImageUrl(course.thumbnail_url)} alt={course.title} />
+                  ) : (
+                    <div className="thumbnail-placeholder">
+                      <BookOpen size={48} />
+                    </div>
+                  )}
+                  <span className={`difficulty-badge ${course.difficulty_level}`}>
+                    {course.difficulty_level}
+                  </span>
                 </div>
-                <Link to={`/courses/${course.slug}`} className="course-link">
-                  View Course <ArrowRight size={16} />
-                </Link>
+                <div className="course-card-content">
+                  <h3>{course.title}</h3>
+                  <p>{course.description?.substring(0, 120)}...</p>
+                  <div className="course-meta">
+                    <span><Clock size={16} /> {estimatedHours > 0 ? `${estimatedHours}h` : 'N/A'}</span>
+                    <span><BarChart size={16} /> {course.modules_count || 0} modules</span>
+                  </div>
+                  <Link to={`/courses/${course.slug}`} className="course-link">
+                    View Course <ArrowRight size={16} />
+                  </Link>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
         <div className="cta-center">
           <Link to="/courses" className="btn-primary-large">

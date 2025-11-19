@@ -5,6 +5,15 @@ import { useAuth } from '../contexts/AuthContext';
 import api from '../lib/api';
 import './CourseDetail.css';
 
+const API_BASE_URL = import.meta.env.VITE_API_URL?.replace('/api', '') || 'http://localhost:8000';
+
+const getImageUrl = (url) => {
+  if (!url) return '/placeholder.jpg';
+  if (url.startsWith('http')) return url;
+  if (url.startsWith('/storage')) return `${API_BASE_URL}${url}`;
+  return url;
+};
+
 function CourseDetail() {
   const { slug } = useParams();
   const { user } = useAuth();
@@ -63,9 +72,18 @@ function CourseDetail() {
 
   return (
     <div className="course-detail">
-      <div className="course-hero">
-        <div className="hero-content">
-          <div className="course-badge">{course.difficulty_level}</div>
+      <div 
+        className="course-hero"
+        style={{
+          backgroundImage: `linear-gradient(135deg, rgba(33, 150, 243, 0.3) 0%, rgba(25, 118, 210, 0.4) 100%), url('${getImageUrl(course.thumbnail_url)}')`,
+          backgroundSize: 'cover',
+          backgroundPosition: 'center',
+          backgroundRepeat: 'no-repeat'
+        }}
+      >
+        <div className="hero-container">
+          <div className="hero-content">
+            <div className="course-badge">{course.difficulty_level}</div>
           <h1>{course.title}</h1>
           <p className="course-intro">{course.description}</p>
           
@@ -90,6 +108,10 @@ function CourseDetail() {
                 <span>{course.certification.name}</span>
               </div>
             )}
+            <div className="stat">
+              <BarChart size={20} />
+              <span>{course.difficulty_level}</span>
+            </div>
           </div>
 
           {user ? (
@@ -126,15 +148,28 @@ function CourseDetail() {
             </button>
           )}
         </div>
-
-        <img
-          src={course.thumbnail_url || '/placeholder.jpg'}
-          alt={course.title}
-          className="hero-image"
-        />
+        </div>
       </div>
 
       <div className="course-content">
+        <div className="course-highlights">
+          <div className="highlight-card">
+            <BookOpen size={32} />
+            <h3>Expert-Led Content</h3>
+            <p>Learn from industry professionals with real-world experience</p>
+          </div>
+          <div className="highlight-card">
+            <Award size={32} />
+            <h3>Get Certified</h3>
+            <p>Earn a certificate upon completion to showcase your skills</p>
+          </div>
+          <div className="highlight-card">
+            <Clock size={32} />
+            <h3>Learn at Your Pace</h3>
+            <p>Access course materials anytime, anywhere on any device</p>
+          </div>
+        </div>
+
         <section className="learning-objectives">
           <h2>What You'll Learn</h2>
           <p>{course.learning_objectives || 'Comprehensive training in this course topic.'}</p>

@@ -32,7 +32,14 @@ class UserController extends Controller
             'enrollments as completed_courses_count' => function ($q) {
                 $q->where('status', 'completed');
             }
-        ])->latest()->paginate(20);
+        ])
+        ->when(true, function ($q) {
+            // Add courses count for instructors
+            $q->withCount(['courses' => function ($query) {
+                // Count all courses for instructors
+            }]);
+        })
+        ->latest()->paginate(20);
 
         return response()->json($users);
     }
@@ -123,10 +130,67 @@ class UserController extends Controller
             ], 403);
         }
 
+        // Check if instructor has courses
+        if ($user->role === 'instructor') {
+            $coursesCount = \App\Models\Course::where('instructor_id', $user->id)->count();
+            
+            if ($coursesCount > 0) {
+                return response()->json([
+                    'message' => 'Cannot delete instructor with existing courses',
+                    'error' => 'This instructor has ' . $coursesCount . ' course(s). Please transfer or delete their courses first.',
+                    'courses_count' => $coursesCount,
+                ], 422);
+            }
+        }
+
+        // Check if student has enrollments
+        if ($user->role === 'student') {
+            $enrollmentsCount = $user->enrollments()->count();
+            
+            if ($enrollmentsCount > 0) {
+                return response()->json([
+                    'message' => 'Cannot delete student with active enrollments',
+                    'error' => 'This student has ' . $enrollmentsCount . ' enrollment(s). Please unenroll them first or deactivate the account instead.',
+                    'enrollments_count' => $enrollmentsCount,
+                ], 422);
+            }
+        }
+
         $user->delete();
 
         return response()->json([
             'message' => 'User deleted successfully',
+        ]);
+    }
+
+    /**
+     * Transfer courses from one instructor to another
+     */
+    public function transferCourses(Request $request, $userId)
+    {
+        $validated = $request->validate([
+            'new_instructor_id' => 'required|exists:users,id',
+        ]);
+
+        $oldInstructor = User::findOrFail($userId);
+        $newInstructor = User::findOrFail($validated['new_instructor_id']);
+
+        // Verify new instructor has instructor role
+        if ($newInstructor->role !== 'instructor' && $newInstructor->role !== 'admin') {
+            return response()->json([
+                'message' => 'New instructor must have instructor or admin role',
+            ], 422);
+        }
+
+        // Transfer all courses
+        $coursesTransferred = \App\Models\Course::where('instructor_id', $userId)
+            ->update(['instructor_id' => $validated['new_instructor_id']]);
+
+        return response()->json([
+            'message' => 'Courses transferred successfully',
+            'courses_transferred' => $coursesTransferred,
+            'from' => $oldInstructor->name,
+            'to' => $newInstructor->name,
         ]);
     }
 

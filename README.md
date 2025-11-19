@@ -217,7 +217,6 @@ After seeding (optional), you can create users via registration or manually:
 - Admin panel for content management
 
 ### Planned 📋
-- Live coding environments
 - Packet Tracer integration
 - Discussion forums
 - Certificate generation

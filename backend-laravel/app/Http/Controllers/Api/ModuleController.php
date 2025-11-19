@@ -16,7 +16,9 @@ class ModuleController extends Controller
     {
         $modules = Module::where('course_id', $courseId)
             ->with(['lessons.sections' => function($query) {
-                $query->orderBy('order');
+                $query->with(['quiz' => function($quiz) {
+                    $quiz->with('questions.answers');
+                }])->orderBy('order');
             }])
             ->with('lessons')
             ->orderBy('order')

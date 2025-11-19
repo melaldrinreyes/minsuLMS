@@ -55,6 +55,7 @@ function CourseEdit() {
     difficulty_level: 'Beginner',
     estimated_hours: '',
     thumbnail_url: '',
+    thumbnail_file: null,
     is_published: false,
   });
 
@@ -97,6 +98,7 @@ function CourseEdit() {
         difficulty_level: course.difficulty_level || 'Beginner',
         estimated_hours: course.estimated_hours || '',
         thumbnail_url: course.thumbnail_url || '',
+        thumbnail_file: null,
         is_published: course.is_published || false,
       });
     }
@@ -104,13 +106,49 @@ function CourseEdit() {
 
   const updateMutation = useMutation({
     mutationFn: async (data) => {
-      const response = await api.put(`/courses/${course.id}`, data);
+      console.log('=== COURSE UPDATE START ===');
+      console.log('Data to update:', data);
+      console.log('Has thumbnail_file?', !!data.thumbnail_file);
+      
+      const formData = new FormData();
+      Object.keys(data).forEach(key => {
+        if (key === 'thumbnail_file' && data.thumbnail_file) {
+          console.log('Adding thumbnail_file:', data.thumbnail_file.name);
+          formData.append('thumbnail_file', data.thumbnail_file);
+        } else if (key === 'is_published') {
+          // Convert boolean to "1" or "0" for Laravel
+          formData.append(key, data[key] ? '1' : '0');
+        } else if (key !== 'thumbnail_file' && data[key] !== null && data[key] !== '') {
+          formData.append(key, data[key]);
+        }
+      });
+      formData.append('_method', 'PUT');
+      
+      console.log('FormData contents:');
+      for (let [key, value] of formData.entries()) {
+        console.log(`  ${key}:`, value);
+      }
+      
+      const response = await api.post(`/courses/${course.id}`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      console.log('✅ Course update response:', response.data);
       return response.data;
     },
-    onSuccess: () => {
+    onSuccess: (updatedCourse) => {
       queryClient.invalidateQueries(['course', slug]);
       queryClient.invalidateQueries(['instructor-courses']);
       queryClient.invalidateQueries(['admin-courses']);
+      
+      // Update form data with new thumbnail URL from server
+      if (updatedCourse.thumbnail_url) {
+        setFormData(prev => ({
+          ...prev,
+          thumbnail_url: updatedCourse.thumbnail_url,
+          thumbnail_file: null
+        }));
+      }
+      
       setError('Course updated successfully!');
       setTimeout(() => setError(''), 3000);
     },
@@ -440,7 +478,7 @@ function CourseEdit() {
             </div>
 
             <div className="form-group">
-              <label htmlFor="estimated_hours">Estimated Hours</label>
+              <label htmlFor="estimated_hours">Estimated Duration</label>
               <input
                 type="number"
                 id="estimated_hours"
@@ -448,21 +486,73 @@ function CourseEdit() {
                 value={formData.estimated_hours}
                 onChange={handleChange}
                 min="1"
-                required
+                disabled
+                style={{ backgroundColor: '#f5f5f5', cursor: 'not-allowed' }}
               />
+              <small style={{ display: 'block', marginTop: '5px', color: '#666', fontSize: '12px' }}>
+                ℹ️ Total duration is automatically calculated from the estimated time of all sections in the course.
+              </small>
             </div>
           </div>
 
           <div className="form-group">
-            <label htmlFor="thumbnail_url">Thumbnail URL</label>
-            <input
-              type="url"
-              id="thumbnail_url"
-              name="thumbnail_url"
-              value={formData.thumbnail_url}
-              onChange={handleChange}
-              placeholder="https://example.com/image.jpg"
-            />
+            <label htmlFor="thumbnail_url">Thumbnail Image</label>
+            <div style={{marginBottom: '10px'}}>
+              <input
+                type="file"
+                id="thumbnail_file"
+                name="thumbnail_file"
+                accept="image/*"
+                onChange={(e) => {
+                  const file = e.target.files[0];
+                  if (file) {
+                    setFormData({...formData, thumbnail_file: file, thumbnail_url: ''});
+                  }
+                }}
+              />
+              <small style={{display: 'block', marginTop: '5px', color: '#666'}}>
+                Upload an image file (JPG, PNG, GIF, etc.)
+              </small>
+            </div>
+            
+            <div style={{marginTop: '15px', paddingTop: '15px', borderTop: '1px solid #e0e0e0'}}>
+              <label style={{fontSize: '14px', color: '#666', marginBottom: '5px', display: 'block'}}>
+                Or enter image URL:
+              </label>
+              <input
+                type="url"
+                id="thumbnail_url"
+                name="thumbnail_url"
+                value={formData.thumbnail_url}
+                onChange={(e) => {
+                  setFormData({...formData, thumbnail_url: e.target.value, thumbnail_file: null});
+                }}
+                placeholder="https://example.com/image.jpg"
+                disabled={!!formData.thumbnail_file}
+              />
+            </div>
+            
+            {formData.thumbnail_file && (
+              <div style={{marginTop: '10px', padding: '10px', background: '#f0f9ff', borderRadius: '4px'}}>
+                <small style={{color: '#0369a1'}}>
+                  ✓ Image file selected: {formData.thumbnail_file.name}
+                </small>
+              </div>
+            )}
+            
+            {formData.thumbnail_url && !formData.thumbnail_file && (
+              <div style={{marginTop: '10px'}}>
+                <small style={{color: '#666', display: 'block', marginBottom: '5px'}}>Current thumbnail:</small>
+                <img 
+                  src={formData.thumbnail_url.startsWith('/storage') 
+                    ? `http://localhost:8000${formData.thumbnail_url}` 
+                    : formData.thumbnail_url
+                  } 
+                  alt="Thumbnail preview" 
+                  style={{maxWidth: '200px', borderRadius: '8px', border: '1px solid #e0e0e0'}}
+                />
+              </div>
+            )}
           </div>
 
           <div className="form-group-checkbox">

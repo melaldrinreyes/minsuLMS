@@ -35,20 +35,6 @@ function CourseModules() {
     queryFn: async () => {
       const response = await api.get(`/courses/${slug}`);
       console.log('🔍 Course API Response:', response.data);
-      // Log quiz data from sections
-      response.data?.modules?.forEach((mod, mIdx) => {
-        mod?.lessons?.forEach((les, lIdx) => {
-          les?.sections?.forEach((sec, sIdx) => {
-            if (sec.type === 'quiz' && sec.quiz) {
-              console.log(`📝 Quiz found in Module ${mIdx+1} > Lesson ${lIdx+1} > Section ${sIdx+1}:`, {
-                quiz_id: sec.quiz.id,
-                quiz_title: sec.quiz.title,
-                questions_count: sec.quiz.questions?.length || 0
-              });
-            }
-          });
-        });
-      });
       return response.data;
     },
   });
@@ -57,15 +43,6 @@ function CourseModules() {
     queryKey: ['course-modules', course?.id],
     queryFn: async () => {
       const response = await api.get(`/courses/${course.id}/modules`);
-      return response.data;
-    },
-    enabled: !!course?.id,
-  });
-
-  const { data: quizzes } = useQuery({
-    queryKey: ['quizzes', course?.id],
-    queryFn: async () => {
-      const response = await api.get(`/quizzes?course_id=${course.id}`);
       return response.data;
     },
     enabled: !!course?.id,
@@ -86,7 +63,6 @@ function CourseModules() {
     title: '',
     content: '',
     type: 'reading',
-    quiz_id: '',
     video_url: '',
     video_file: null,
     materials: [],
@@ -103,6 +79,7 @@ function CourseModules() {
     video_url: '',
     video_file: null,
     video_duration: '',
+    estimated_minutes: '',
     order: '',
     is_published: true,
   });
@@ -240,7 +217,7 @@ function CourseModules() {
       queryClient.invalidateQueries(['course-modules']);
       setShowSectionForm(false);
       setSelectedLessonId(null);
-      setSectionForm({ title: '', content: '', type: 'text', video_url: '', video_file: null, video_duration: '', order: '', is_published: true });
+      setSectionForm({ title: '', content: '', type: 'text', video_url: '', video_file: null, video_duration: '', estimated_minutes: '', order: '', is_published: true });
     },
   });
 
@@ -253,7 +230,7 @@ function CourseModules() {
       queryClient.invalidateQueries(['course-modules']);
       setShowSectionForm(false);
       setEditingSection(null);
-      setSectionForm({ title: '', content: '', type: 'text', video_url: '', video_file: null, video_duration: '', order: '', is_published: true });
+      setSectionForm({ title: '', content: '', type: 'text', video_url: '', video_file: null, video_duration: '', estimated_minutes: '', order: '', is_published: true });
     },
   });
 
@@ -334,7 +311,6 @@ function CourseModules() {
     formData.append('title', lessonForm.title);
     formData.append('content', lessonForm.content || '');
     formData.append('type', lessonForm.type);
-    formData.append('quiz_id', lessonForm.quiz_id || '');
     formData.append('video_url', lessonForm.video_url || '');
     if (lessonForm.video_file && lessonForm.video_file instanceof File) {
       formData.append('video_file', lessonForm.video_file);
@@ -394,62 +370,26 @@ function CourseModules() {
         setUploadProgress(0);
       }
     } else {
-      // If creating quiz lesson, automatically create section and open quiz builder
-      if (lessonForm.type === 'quiz') {
-        try {
-          const lessonResponse = await api.post(`/modules/${selectedModuleId}/lessons`, formData, config);
-          const createdLesson = lessonResponse.data;
-          
-          // Create a quiz section for this lesson
-          const sectionResponse = await api.post(`/lessons/${createdLesson.id}/sections`, {
-            title: lessonForm.title + ' Quiz',
-            type: 'quiz',
-            order: 1,
-            is_published: true
-          });
-          
-          const createdSection = sectionResponse.data;
-          
-          // Open quiz builder with empty form
-          setEditingSection(createdSection);
-          setEditingQuiz({
-            section_id: createdSection.id,
-            lesson_id: createdLesson.id,
-            title: '',
-            description: '',
-            time_limit: '',
-            passing_score: 70,
-            max_attempts: 3,
-            questions: []
-          });
-          setShowLessonForm(false);
-          setShowQuizBuilder(true);
-          queryClient.invalidateQueries(['course-modules']);
-        } catch (error) {
-          console.error('Error creating quiz lesson:', error);
-          alert('Error creating quiz lesson: ' + (error.response?.data?.message || error.message));
-        } finally {
-          setIsUploading(false);
-          setUploadProgress(0);
-        }
-      } else {
-        try {
-          await api.post(`/modules/${selectedModuleId}/lessons`, formData, config);
-          queryClient.invalidateQueries(['course-modules']);
-          setShowLessonForm(false);
-          setLessonForm({ title: '', content: '', type: 'reading', video_url: '', video_file: null, video_duration: '', order: '', is_published: true, is_free_preview: false });
-        } catch (error) {
-          alert('Error: ' + (error.response?.data?.message || error.message));
-        } finally {
-          setIsUploading(false);
-          setUploadProgress(0);
-        }
+      try {
+        await api.post(`/modules/${selectedModuleId}/lessons`, formData, config);
+        queryClient.invalidateQueries(['course-modules']);
+        setShowLessonForm(false);
+        setLessonForm({ title: '', content: '', type: 'reading', video_url: '', video_file: null, video_duration: '', order: '', is_published: true, is_free_preview: false });
+      } catch (error) {
+        alert('Error: ' + (error.response?.data?.message || error.message));
+      } finally {
+        setIsUploading(false);
+        setUploadProgress(0);
       }
     }
   };
 
   const handleSectionSubmit = async (e) => {
     e.preventDefault();
+    
+    console.log('=== SECTION SUBMIT START ===');
+    console.log('Editing section:', editingSection);
+    console.log('Section form data:', sectionForm);
     
     const formData = new FormData();
     formData.append('title', sectionForm.title);
@@ -459,14 +399,22 @@ function CourseModules() {
     
     const hasFile = sectionForm.video_file && sectionForm.video_file instanceof File;
     if (hasFile) {
+      console.log('📹 Video file detected:', sectionForm.video_file.name);
       formData.append('video_file', sectionForm.video_file);
       setIsUploading(true);
       setUploadProgress(0);
     }
     
     formData.append('video_duration', sectionForm.video_duration || '');
+    formData.append('estimated_minutes', sectionForm.estimated_minutes || '');
     formData.append('order', sectionForm.order || '');
     formData.append('is_published', sectionForm.is_published ? '1' : '0');
+
+    // Log FormData contents
+    console.log('📦 FormData contents:');
+    for (let [key, value] of formData.entries()) {
+      console.log(`  ${key}:`, value);
+    }
 
     const config = {
       headers: { 'Content-Type': 'multipart/form-data' },
@@ -481,40 +429,24 @@ function CourseModules() {
 
     try {
       if (editingSection) {
-        await api.post(`/sections/${editingSection.id}?_method=PUT`, formData, config);
+        console.log('📝 Updating section:', editingSection.id);
+        const response = await api.post(`/lesson-sections/${editingSection.id}?_method=PUT`, formData, config);
+        console.log('✅ Section update response:', response.data);
         queryClient.invalidateQueries(['course-modules']);
         setShowSectionForm(false);
         setEditingSection(null);
-        setSectionForm({ title: '', content: '', type: 'text', video_url: '', video_file: null, video_duration: '', order: '', is_published: true });
+        setSectionForm({ title: '', content: '', type: 'text', video_url: '', video_file: null, video_duration: '', estimated_minutes: '', order: '', is_published: true });
       } else {
-        // If creating a quiz section, open quiz builder modal after creating section
-        if (sectionForm.type === 'quiz') {
-          const response = await api.post(`/lessons/${selectedLessonId}/sections`, formData, config);
-          const createdSection = response.data;
-          
-          // Open quiz builder modal with empty form
-          setEditingSection(createdSection);
-          setEditingQuiz({
-            section_id: createdSection.id,
-            lesson_id: selectedLessonId,
-            title: '',
-            description: '',
-            time_limit: '',
-            passing_score: 70,
-            max_attempts: 3,
-            questions: []
-          });
-          setShowSectionForm(false);
-          setShowQuizBuilder(true);
-        } else {
-          await api.post(`/lessons/${selectedLessonId}/sections`, formData, config);
-          queryClient.invalidateQueries(['course-modules']);
-          setShowSectionForm(false);
-          setSectionForm({ title: '', content: '', type: 'text', video_url: '', video_file: null, video_duration: '', order: '', is_published: true });
-        }
+        console.log('➕ Creating new section for lesson:', selectedLessonId);
+        const response = await api.post(`/lessons/${selectedLessonId}/sections`, formData, config);
+        console.log('✅ Section create response:', response.data);
+        queryClient.invalidateQueries(['course-modules']);
+        setShowSectionForm(false);
+        setSectionForm({ title: '', content: '', type: 'text', video_url: '', video_file: null, video_duration: '', estimated_minutes: '', order: '', is_published: true });
       }
     } catch (error) {
       console.error('❌ Section submit error:', error);
+      console.error('❌ Error response:', error.response?.data);
       alert('Error: ' + (error.response?.data?.message || error.message));
     } finally {
       setIsUploading(false);
@@ -572,7 +504,6 @@ function CourseModules() {
       title: lesson.title,
       content: lesson.content || '',
       type: lesson.type,
-      quiz_id: lesson.quiz_id || '',
       video_url: lesson.video_url || '',
       video_file: null,
       video_duration: lesson.video_duration || '',
@@ -586,52 +517,18 @@ function CourseModules() {
   const handleAddLesson = (moduleId) => {
     setSelectedModuleId(moduleId);
     setEditingLesson(null);
-    setLessonForm({ title: '', content: '', type: 'reading', quiz_id: '', video_url: '', video_file: null, video_duration: '', order: '', is_published: true, is_free_preview: false });
+    setLessonForm({ title: '', content: '', type: 'reading', video_url: '', video_file: null, video_duration: '', order: '', is_published: true, is_free_preview: false });
     setShowLessonForm(true);
   };
 
   const handleAddSection = (lessonId) => {
     setSelectedLessonId(lessonId);
     setEditingSection(null);
-    setSectionForm({ title: '', content: '', type: 'text', video_url: '', video_file: null, video_duration: '', order: '', is_published: true });
+    setSectionForm({ title: '', content: '', type: 'text', video_url: '', video_file: null, video_duration: '', estimated_minutes: '', order: '', is_published: true });
     setShowSectionForm(true);
   };
 
   const handleEditSection = (section, lesson) => {
-    // If it's a quiz section, open quiz builder instead
-    if (section.type === 'quiz') {
-      setEditingSection(section);
-      
-      if (section.quiz) {
-        const quizToEdit = {
-          id: section.quiz.id,
-          section_id: section.id,
-          lesson_id: lesson.id,
-          title: section.quiz.title,
-          description: section.quiz.description || '',
-          time_limit: section.quiz.time_limit,
-          passing_score: section.quiz.passing_score,
-          max_attempts: section.quiz.max_attempts,
-          questions: section.quiz.questions || []
-        };
-        setEditingQuiz(quizToEdit);
-      } else {
-        // Create new quiz - empty form
-        setEditingQuiz({
-          section_id: section.id,
-          lesson_id: lesson.id,
-          title: '',
-          description: '',
-          time_limit: '',
-          passing_score: 70,
-          max_attempts: 3,
-          questions: []
-        });
-      }
-      setShowQuizBuilder(true);
-      return;
-    }
-    
     // Regular section edit
     setEditingSection(section);
     setSectionForm({
@@ -641,6 +538,7 @@ function CourseModules() {
       video_url: section.video_url || '',
       video_file: null,
       video_duration: section.video_duration || '',
+      estimated_minutes: section.estimated_minutes || '',
       order: section.order || '',
       is_published: section.is_published,
     });
@@ -896,7 +794,7 @@ function CourseModules() {
             <h2>{editingLesson ? 'Edit Lesson' : 'Create Lesson'}</h2>
             <form onSubmit={handleLessonSubmit}>
               <div className="form-group">
-                <label htmlFor="lesson-title">Lesson Title *</label>
+                <label htmlFor="lesson-title">Title *</label>
                 <input
                   id="lesson-title"
                   name="title"
@@ -951,20 +849,9 @@ function CourseModules() {
                   value={sectionForm.content}
                   onChange={(e) => setSectionForm({...sectionForm, content: e.target.value})}
                   rows="6"
-                  placeholder={
-                    sectionForm.type === 'quiz' 
-                      ? 'Optional quiz instructions (you will create questions next)...'
-                      : sectionForm.type === 'code'
-                      ? 'Code exercise instructions and requirements...'
-                      : 'Section content in HTML or markdown...'
-                  }
+                  placeholder="Section content in HTML or markdown..."
                 />
               </div>
-              {sectionForm.type === 'quiz' && (
-                <div className="form-help-text" style={{marginTop: '-10px', marginBottom: '15px', padding: '10px', background: '#e3f2fd', borderRadius: '4px', fontSize: '14px'}}>
-                  ℹ️ After creating this section, you'll be redirected to the Quiz Builder to add questions.
-                </div>
-              )}
               <div className="form-row">
                 <div className="form-group">
                   <label htmlFor="section-type">Type</label>
@@ -977,7 +864,6 @@ function CourseModules() {
                     <option value="text">Text/Reading</option>
                     <option value="video">Video</option>
                     <option value="quiz">Quiz</option>
-                    <option value="code">Code Exercise</option>
                   </select>
                 </div>
                 <div className="form-group">
@@ -1050,20 +936,18 @@ function CourseModules() {
                   </div>
                 </>
               )}
-              {sectionForm.type === 'code' && (
-                <div className="form-group">
-                  <label htmlFor="section-code-starter">Starter Code (optional)</label>
-                  <textarea
-                    id="section-code-starter"
-                    name="starter_code"
-                    value={sectionForm.starter_code || ''}
-                    onChange={(e) => setSectionForm({...sectionForm, starter_code: e.target.value})}
-                    rows="8"
-                    placeholder="// Initial code for students..."
-                    style={{fontFamily: 'monospace', fontSize: '13px'}}
-                  />
-                </div>
-              )}
+              <div className="form-group">
+                <label htmlFor="section-estimated-minutes">Estimated Time (minutes)</label>
+                <input
+                  id="section-estimated-minutes"
+                  name="estimated_minutes"
+                  type="number"
+                  value={sectionForm.estimated_minutes}
+                  onChange={(e) => setSectionForm({...sectionForm, estimated_minutes: e.target.value})}
+                  min="1"
+                  placeholder="Estimated time to complete this section"
+                />
+              </div>
               <div className="form-group-checkbox">
                 <label htmlFor="section-is-published">
                   <input
@@ -1253,51 +1137,6 @@ function CourseModules() {
                                 <span className="section-number">{section.order}.</span>
                                 <div 
                                   className="section-info"
-                                  style={{cursor: section.type === 'quiz' ? 'pointer' : 'default'}}
-                                  onClick={() => {
-                                    if (section.type === 'quiz') {
-                                      // Open quiz builder modal for this section
-                                      setEditingSection(section);
-                                      
-                                      // If quiz already exists, load it; otherwise create new
-                                      if (section.quiz) {
-                                        console.log('🔍 Loading existing quiz:', section.quiz);
-                                        console.log('📝 Quiz ID:', section.quiz.id);
-                                        console.log('❓ Questions count:', section.quiz.questions?.length || 0);
-                                        console.log('📋 Full section data:', section);
-                                        
-                                        const quizToEdit = {
-                                          id: section.quiz.id,
-                                          section_id: section.id,
-                                          lesson_id: lesson.id,
-                                          title: section.quiz.title,
-                                          description: section.quiz.description || '',
-                                          time_limit: section.quiz.time_limit,
-                                          passing_score: section.quiz.passing_score,
-                                          max_attempts: section.quiz.max_attempts,
-                                          questions: section.quiz.questions || []
-                                        };
-                                        
-                                        console.log('✨ Quiz to edit object:', quizToEdit);
-                                        console.log('🆔 Quiz ID in object:', quizToEdit.id);
-                                        
-                                        setEditingQuiz(quizToEdit);
-                                      } else {
-                                        // Create new quiz - start with empty form
-                                        setEditingQuiz({
-                                          section_id: section.id,
-                                          lesson_id: lesson.id,
-                                          title: '',
-                                          description: '',
-                                          time_limit: '',
-                                          passing_score: 70,
-                                          max_attempts: 3,
-                                          questions: []
-                                        });
-                                      }
-                                      setShowQuizBuilder(true);
-                                    }
-                                  }}
                                 >
                                   <h5>{section.title}</h5>
                                   <div className="section-meta">
@@ -1318,6 +1157,47 @@ function CourseModules() {
                                         }}
                                       >
                                         📹 Play Video
+                                      </span>
+                                    )}
+                                    {section.type === 'quiz' && (
+                                      <span 
+                                        style={{color: '#2196f3', cursor: 'pointer', textDecoration: 'underline'}}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (section.quiz) {
+                                            // Edit existing quiz
+                                            setEditingSection(section);
+                                            setEditingQuiz({
+                                              id: section.quiz.id,
+                                              section_id: section.id,
+                                              lesson_id: lesson.id,
+                                              title: section.quiz.title || section.title,
+                                              description: section.quiz.description || '',
+                                              time_limit: section.quiz.time_limit || '',
+                                              passing_score: section.quiz.passing_score || 70,
+                                              max_attempts: section.quiz.max_attempts || 3,
+                                              show_correct_answers: section.quiz.show_correct_answers ?? true,
+                                              questions: section.quiz.questions || []
+                                            });
+                                          } else {
+                                            // Create new quiz
+                                            setEditingSection(section);
+                                            setEditingQuiz({
+                                              section_id: section.id,
+                                              lesson_id: lesson.id,
+                                              title: section.title + ' Quiz',
+                                              description: '',
+                                              time_limit: '',
+                                              passing_score: 70,
+                                              max_attempts: 3,
+                                              show_correct_answers: true,
+                                              questions: []
+                                            });
+                                          }
+                                          setShowQuizBuilder(true);
+                                        }}
+                                      >
+                                        📝 {section.quiz ? 'Edit Quiz' : 'Create Quiz'}
                                       </span>
                                     )}
                                     <span className={`status-badge ${section.is_published ? 'published' : 'draft'}`}>
@@ -1377,54 +1257,38 @@ function CourseModules() {
 
       {/* Quiz Builder Modal */}
       {showQuizBuilder && editingQuiz && (
-        <div className="modal-overlay" style={{zIndex: 1001}}>
+        <div className="modal-overlay">
           <div className="modal-content" style={{maxWidth: '1000px', maxHeight: '90vh', overflow: 'auto'}}>
-            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px'}}>
-              <h2>📝 {editingQuiz.id ? 'Edit' : 'Create'} Quiz</h2>
-              <button 
-                onClick={() => {
-                  if (confirm('Close quiz builder? Any unsaved changes will be lost.')) {
-                    setShowQuizBuilder(false);
-                    setEditingQuiz(null);
-                    queryClient.invalidateQueries(['course-modules']);
-                  }
-                }}
-                className="btn-secondary"
-              >
-                Close
-              </button>
+            <div className="modal-header">
+              <h2>{editingQuiz.id ? 'Edit Quiz' : 'Create Quiz'}</h2>
+              <button onClick={() => {
+                setShowQuizBuilder(false);
+                setEditingQuiz(null);
+              }} className="close-btn">×</button>
             </div>
-            
-            <div className="quiz-builder-inline">
-              {/* Quiz Title and Description */}
-              <div style={{marginBottom: '20px', padding: '15px', background: '#fff', border: '1px solid #e0e0e0', borderRadius: '8px'}}>
-                <div style={{marginBottom: '15px'}}>
-                  <label style={{display: 'block', marginBottom: '5px', fontSize: '14px', fontWeight: '500'}}>
-                    Quiz Title *
-                  </label>
+            <div className="modal-body">
+              {/* Quiz Settings */}
+              <div style={{marginBottom: '20px'}}>
+                <div className="form-group">
+                  <label>Quiz Title</label>
                   <input
                     type="text"
                     value={editingQuiz.title || ''}
                     onChange={(e) => setEditingQuiz({...editingQuiz, title: e.target.value})}
                     placeholder="Enter quiz title"
-                    style={{width: '100%', padding: '8px', border: '1px solid #ddd', borderRadius: '4px', fontSize: '16px'}}
                   />
                 </div>
-                <div>
-                  <label style={{display: 'block', marginBottom: '5px', fontSize: '14px', fontWeight: '500'}}>
-                    Description
-                  </label>
+                <div className="form-group">
+                  <label>Description (Optional)</label>
                   <textarea
                     value={editingQuiz.description || ''}
                     onChange={(e) => setEditingQuiz({...editingQuiz, description: e.target.value})}
-                    placeholder="Enter quiz description (optional)"
-                    rows="3"
-                    style={{width: '100%', padding: '8px', border: '1px solid #ddd', borderRadius: '4px', fontSize: '14px', resize: 'vertical'}}
+                    placeholder="Brief description of the quiz"
+                    rows="2"
                   />
                 </div>
               </div>
 
-              {/* Quiz Settings */}
               <div style={{marginBottom: '20px', padding: '15px', background: '#f8f9fa', borderRadius: '8px'}}>
                 <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '15px'}}>
                   <div>
@@ -1465,655 +1329,382 @@ function CourseModules() {
                     />
                   </div>
                 </div>
+                <div style={{marginTop: '10px'}}>
+                  <label style={{display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer'}}>
+                    <input
+                      type="checkbox"
+                      checked={editingQuiz.show_correct_answers ?? true}
+                      onChange={(e) => setEditingQuiz({...editingQuiz, show_correct_answers: e.target.checked})}
+                    />
+                    <span>Show correct answers after completion</span>
+                  </label>
+                </div>
               </div>
 
               {/* Questions List */}
               <div style={{marginBottom: '20px'}}>
-                <h3 style={{marginBottom: '15px'}}>Questions</h3>
+                <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px'}}>
+                  <h3>Questions ({editingQuiz.questions?.length || 0})</h3>
+                </div>
+
                 {(!editingQuiz.questions || editingQuiz.questions.length === 0) ? (
-                  <div style={{padding: '30px', textAlign: 'center', background: '#f5f5f5', borderRadius: '8px', marginBottom: '15px'}}>
-                    <p style={{color: '#666'}}>No questions yet. Add your first question below.</p>
+                  <div style={{padding: '30px', textAlign: 'center', background: '#f5f5f5', borderRadius: '8px'}}>
+                    <p style={{color: '#666'}}>No questions yet. Click "Add Question" below to create your first question.</p>
                   </div>
                 ) : (
-                  <div style={{marginBottom: '15px'}}>
-                    {editingQuiz.questions.map((question, index) => (
-                      <div key={index} style={{
-                        padding: '15px',
+                  <div>
+                    {editingQuiz.questions.map((question, qIndex) => (
+                      <div key={question.id || qIndex} style={{
+                        padding: '20px',
                         background: '#fff',
-                        border: '1px solid #e0e0e0',
-                        borderRadius: '8px',
-                        marginBottom: '10px'
+                        border: '2px solid #e0e0e0',
+                        borderRadius: '12px',
+                        marginBottom: '15px'
                       }}>
-                        <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'start'}}>
-                          <div style={{flex: 1}}>
-                            <div style={{display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px'}}>
-                              <strong>{index + 1}. </strong>
-                              <span style={{
-                                fontSize: '11px',
-                                padding: '3px 8px',
-                                background: question.type === 'multiple_choice' ? '#e3f2fd' : 
-                                           question.type === 'true_false' ? '#fff3e0' : '#e8f5e9',
-                                color: question.type === 'multiple_choice' ? '#1976d2' : 
-                                       question.type === 'true_false' ? '#f57c00' : '#388e3c',
-                                borderRadius: '4px',
-                                fontWeight: '500'
-                              }}>
-                                {question.type === 'multiple_choice' ? 'Multiple Choice' :
-                                 question.type === 'multi_select' ? 'Multiple Selection' :
-                                 question.type === 'true_false' ? 'True/False' : 'Matching'}
-                              </span>
-                            </div>
-                            {question.question_text}
-                            <div style={{marginTop: '10px', fontSize: '14px', color: '#666'}}>
-                              {question.matching_pairs ? (
-                                <div style={{
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: '8px'
-                                }}>
-                                  <div style={{
-                                    fontSize: '12px',
-                                    color: '#1976d2',
-                                    fontWeight: '500',
-                                    marginBottom: '5px'
-                                  }}>
-                                    Correct Matches:
-                                  </div>
-                                  {question.matching_pairs.map((pair, pIndex) => (
-                                    <div key={pIndex} style={{
-                                      display: 'grid',
-                                      gridTemplateColumns: '30px 1fr 30px 1fr',
-                                      gap: '10px',
-                                      padding: '8px 12px',
-                                      background: '#f5f5f5',
-                                      borderRadius: '6px',
-                                      alignItems: 'center'
-                                    }}>
-                                      <div style={{
-                                        width: '22px',
-                                        height: '22px',
-                                        borderRadius: '50%',
-                                        background: '#1976d2',
-                                        color: 'white',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        fontSize: '11px',
-                                        fontWeight: 'bold'
-                                      }}>
-                                        {pIndex + 1}
-                                      </div>
-                                      <span style={{fontWeight: '500'}}>{pair.term}</span>
-                                      <span style={{textAlign: 'center', color: '#4caf50'}}>✓</span>
-                                      <span>{pair.definition}</span>
-                                    </div>
-                                  ))}
-                                </div>
-                              ) : (
-                                question.answers?.map((answer, aIndex) => (
-                                  <div key={aIndex} style={{
-                                    padding: '5px 10px',
-                                    marginBottom: '5px',
-                                    background: answer.is_correct ? '#e8f5e9' : '#f5f5f5',
-                                    borderRadius: '4px'
-                                  }}>
-                                    {answer.is_correct && '✓ '}{answer.answer_text}
-                                  </div>
-                                ))
-                              )}
-                            </div>
-                          </div>
-                          <div style={{display: 'flex', gap: '8px'}}>
-                            <button
-                              onClick={() => {
-                                // Edit question - convert back to form
-                                const q = editingQuiz.questions[index];
+                        <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'start', marginBottom: '15px'}}>
+                          <h4 style={{margin: 0}}>Question {qIndex + 1}</h4>
+                          <button
+                            onClick={() => {
+                              setEditingQuiz(prev => ({
+                                ...prev,
+                                questions: prev.questions.filter((_, i) => i !== qIndex)
+                              }));
+                            }}
+                            className="btn-icon btn-danger"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        </div>
+
+                        <div className="form-group">
+                          <label>Question Text *</label>
+                          <textarea
+                            value={question.question_text || ''}
+                            onChange={(e) => {
+                              const updated = [...editingQuiz.questions];
+                              updated[qIndex].question_text = e.target.value;
+                              setEditingQuiz({...editingQuiz, questions: updated});
+                            }}
+                            placeholder="Enter your question..."
+                            rows="2"
+                          />
+                        </div>
+
+                        <div style={{display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '15px', marginBottom: '15px'}}>
+                          <div className="form-group">
+                            <label>Question Type</label>
+                            <select
+                              value={question.type || 'multiple_choice'}
+                              onChange={(e) => {
+                                const updated = [...editingQuiz.questions];
+                                updated[qIndex].type = e.target.value;
                                 
-                                // Pre-fill the form fields
-                                document.getElementById('new-question-text').value = q.question_text;
-                                document.getElementById('question-type').value = q.type;
-                                
-                                // Show appropriate section
-                                if (q.type === 'matching') {
-                                  document.getElementById('answers-section').style.display = 'none';
-                                  document.getElementById('matching-section').style.display = 'block';
-                                  // Fill matching pairs
-                                  q.matching_pairs?.forEach((pair, idx) => {
-                                    document.getElementById(`match-term-${idx + 1}`).value = pair.term || '';
-                                    document.getElementById(`match-def-${idx + 1}`).value = pair.definition || '';
-                                  });
+                                // Reset answers based on type
+                                if (e.target.value === 'true_false') {
+                                  updated[qIndex].answers = [
+                                    { id: `temp-ans-${Date.now()}-1`, answer_text: 'True', is_correct: false, order: 0 },
+                                    { id: `temp-ans-${Date.now()}-2`, answer_text: 'False', is_correct: false, order: 1 }
+                                  ];
+                                } else if (e.target.value === 'matching') {
+                                  updated[qIndex].matching_pairs = [
+                                    { term: '', definition: '' },
+                                    { term: '', definition: '' },
+                                    { term: '', definition: '' }
+                                  ];
+                                  updated[qIndex].answers = [];
                                 } else {
-                                  document.getElementById('answers-section').style.display = 'block';
-                                  document.getElementById('matching-section').style.display = 'none';
-                                  
-                                  // Set answer count and fill answers
-                                  const ansCount = q.answers?.length || 4;
-                                  setAnswerCount(ansCount);
-                                  
-                                  setTimeout(() => {
-                                    q.answers?.forEach((ans, idx) => {
-                                      const textEl = document.getElementById(`answer-${idx + 1}-text`);
-                                      const correctEl = document.getElementById(`answer-${idx + 1}-correct`);
-                                      if (textEl && correctEl) {
-                                        textEl.value = ans.answer_text;
-                                        correctEl.checked = ans.is_correct;
-                                        
-                                        // Handle true/false radio vs checkbox
-                                        if (q.type === 'true_false') {
-                                          textEl.disabled = true;
-                                        }
-                                      }
-                                    });
-                                  }, 100);
+                                  if (!updated[qIndex].answers || updated[qIndex].answers.length === 0) {
+                                    updated[qIndex].answers = [
+                                      { id: `temp-ans-${Date.now()}-1`, answer_text: '', is_correct: false, order: 0 },
+                                      { id: `temp-ans-${Date.now()}-2`, answer_text: '', is_correct: false, order: 1 }
+                                    ];
+                                  }
                                 }
                                 
-                                // Remove the question from the list (will be re-added when saved)
-                                const newQuestions = editingQuiz.questions.filter((_, i) => i !== index);
-                                setEditingQuiz({...editingQuiz, questions: newQuestions});
-                                
-                                // Scroll to form
-                                document.getElementById('add-question-section')?.scrollIntoView({ behavior: 'smooth' });
-                              }}
-                              style={{
-                                padding: '5px 10px',
-                                background: '#2196f3',
-                                color: 'white',
-                                border: 'none',
-                                borderRadius: '4px',
-                                cursor: 'pointer',
-                                fontSize: '12px'
+                                setEditingQuiz({...editingQuiz, questions: updated});
                               }}
                             >
-                              Edit
-                            </button>
-                            <button
-                              onClick={() => {
-                                const newQuestions = editingQuiz.questions.filter((_, i) => i !== index);
-                                setEditingQuiz({...editingQuiz, questions: newQuestions});
+                              <option value="multiple_choice">Multiple Choice</option>
+                              <option value="multi_select">Multiple Selection</option>
+                              <option value="true_false">True/False</option>
+                              <option value="matching">Matching</option>
+                            </select>
+                          </div>
+                          <div className="form-group">
+                            <label>Points</label>
+                            <input
+                              type="number"
+                              value={question.points || 1}
+                              onChange={(e) => {
+                                const updated = [...editingQuiz.questions];
+                                updated[qIndex].points = parseInt(e.target.value) || 1;
+                                setEditingQuiz({...editingQuiz, questions: updated});
                               }}
-                              style={{
-                                padding: '5px 10px',
-                                background: '#f44336',
-                                color: 'white',
-                                border: 'none',
-                                borderRadius: '4px',
-                                cursor: 'pointer',
-                                fontSize: '12px'
-                              }}
-                            >
-                              Delete
-                            </button>
+                              min="1"
+                            />
                           </div>
                         </div>
+
+                        {/* Matching Type */}
+                        {question.type === 'matching' && (
+                          <div>
+                            <label style={{fontWeight: '500', marginBottom: '10px', display: 'block'}}>
+                              Matching Pairs
+                            </label>
+                            {(question.matching_pairs || []).map((pair, pIndex) => (
+                              <div key={pIndex} style={{display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '10px', marginBottom: '10px'}}>
+                                <input
+                                  type="text"
+                                  value={pair.term || ''}
+                                  onChange={(e) => {
+                                    const updated = [...editingQuiz.questions];
+                                    updated[qIndex].matching_pairs[pIndex].term = e.target.value;
+                                    setEditingQuiz({...editingQuiz, questions: updated});
+                                  }}
+                                  placeholder={`Term ${pIndex + 1}`}
+                                />
+                                <input
+                                  type="text"
+                                  value={pair.definition || ''}
+                                  onChange={(e) => {
+                                    const updated = [...editingQuiz.questions];
+                                    updated[qIndex].matching_pairs[pIndex].definition = e.target.value;
+                                    setEditingQuiz({...editingQuiz, questions: updated});
+                                  }}
+                                  placeholder={`Definition ${pIndex + 1}`}
+                                />
+                                <button
+                                  onClick={() => {
+                                    const updated = [...editingQuiz.questions];
+                                    updated[qIndex].matching_pairs.splice(pIndex, 1);
+                                    setEditingQuiz({...editingQuiz, questions: updated});
+                                  }}
+                                  className="btn-icon btn-danger"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            ))}
+                            <button
+                              onClick={() => {
+                                const updated = [...editingQuiz.questions];
+                                if (!updated[qIndex].matching_pairs) updated[qIndex].matching_pairs = [];
+                                updated[qIndex].matching_pairs.push({ term: '', definition: '' });
+                                setEditingQuiz({...editingQuiz, questions: updated});
+                              }}
+                              className="btn-secondary btn-small"
+                            >
+                              <Plus size={14} />
+                              Add Pair
+                            </button>
+                          </div>
+                        )}
+
+                        {/* Regular Answers */}
+                        {question.type !== 'matching' && (
+                          <div>
+                            <label style={{fontWeight: '500', marginBottom: '10px', display: 'block'}}>
+                              Answer Options
+                            </label>
+                            {(question.answers || []).map((answer, aIndex) => (
+                              <div key={answer.id || aIndex} style={{display: 'flex', gap: '10px', marginBottom: '10px', alignItems: 'center'}}>
+                                <input
+                                  type={question.type === 'multi_select' ? 'checkbox' : 'radio'}
+                                  name={`correct-${qIndex}`}
+                                  checked={answer.is_correct || false}
+                                  onChange={(e) => {
+                                    const updated = [...editingQuiz.questions];
+                                    if (question.type === 'multi_select') {
+                                      updated[qIndex].answers[aIndex].is_correct = e.target.checked;
+                                    } else {
+                                      // For single answer, uncheck all others
+                                      updated[qIndex].answers.forEach((ans, i) => {
+                                        ans.is_correct = i === aIndex;
+                                      });
+                                    }
+                                    setEditingQuiz({...editingQuiz, questions: updated});
+                                  }}
+                                />
+                                <input
+                                  type="text"
+                                  value={answer.answer_text || ''}
+                                  onChange={(e) => {
+                                    const updated = [...editingQuiz.questions];
+                                    updated[qIndex].answers[aIndex].answer_text = e.target.value;
+                                    setEditingQuiz({...editingQuiz, questions: updated});
+                                  }}
+                                  placeholder={`Answer ${aIndex + 1}`}
+                                  style={{flex: 1}}
+                                  disabled={question.type === 'true_false'}
+                                />
+                                {question.type !== 'true_false' && (
+                                  <button
+                                    onClick={() => {
+                                      const updated = [...editingQuiz.questions];
+                                      updated[qIndex].answers.splice(aIndex, 1);
+                                      setEditingQuiz({...editingQuiz, questions: updated});
+                                    }}
+                                    className="btn-icon btn-danger"
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                            {question.type !== 'true_false' && (
+                              <button
+                                onClick={() => {
+                                  const updated = [...editingQuiz.questions];
+                                  if (!updated[qIndex].answers) updated[qIndex].answers = [];
+                                  updated[qIndex].answers.push({
+                                    id: `temp-ans-${Date.now()}`,
+                                    answer_text: '',
+                                    is_correct: false,
+                                    order: updated[qIndex].answers.length
+                                  });
+                                  setEditingQuiz({...editingQuiz, questions: updated});
+                                }}
+                                className="btn-secondary btn-small"
+                              >
+                                <Plus size={14} />
+                                Add Answer
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
                 )}
-
-                {/* Add Question Form */}
-                <div id="add-question-section" style={{padding: '20px', background: '#f8f9fa', borderRadius: '8px'}}>
-                  <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px'}}>
-                    <h4 style={{margin: 0}}>Add New Question</h4>
-                    <div style={{
-                      padding: '8px 12px',
-                      background: '#2196f3',
-                      color: 'white',
-                      borderRadius: '6px',
-                      fontSize: '13px',
-                      fontWeight: '500'
-                    }}>
-                      ⚠️ Click "Add Question" button after filling each question!
-                    </div>
-                  </div>
-                  
-                  <div style={{marginBottom: '15px'}}>
-                    <label style={{display: 'block', marginBottom: '5px', fontSize: '14px', fontWeight: '500'}}>
-                      Question Type *
-                    </label>
-                    <select
-                      id="question-type"
-                      defaultValue="multiple_choice"
-                      onChange={(e) => {
-                        const type = e.target.value;
-                        // Show/hide answer options based on type
-                        document.getElementById('answers-section').style.display = 
-                          type === 'matching' ? 'none' : 'block';
-                        document.getElementById('matching-section').style.display = 
-                          type === 'matching' ? 'block' : 'none';
-                        
-                        // For true/false, pre-fill answers and set up radio buttons
-                        if (type === 'true_false') {
-                          setAnswerCount(2);
-                          setTimeout(() => {
-                            document.getElementById('answer-1-text').value = 'True';
-                            document.getElementById('answer-2-text').value = 'False';
-                            document.getElementById('answer-1-text').disabled = true;
-                            document.getElementById('answer-2-text').disabled = true;
-                            // Change checkboxes to radio buttons for true/false
-                            document.getElementById('answer-1-correct').type = 'radio';
-                            document.getElementById('answer-2-correct').type = 'radio';
-                            document.getElementById('answer-1-correct').name = 'true-false-answer';
-                            document.getElementById('answer-2-correct').name = 'true-false-answer';
-                            document.getElementById('answer-1-correct').checked = false;
-                            document.getElementById('answer-2-correct').checked = false;
-                          }, 0);
-                        } else if (type === 'multiple_choice') {
-                          // Single answer - use radio buttons
-                          setAnswerCount(4);
-                          setTimeout(() => {
-                            for (let i = 1; i <= 4; i++) {
-                              if (document.getElementById(`answer-${i}-text`)) {
-                                document.getElementById(`answer-${i}-text`).value = '';
-                                document.getElementById(`answer-${i}-text`).disabled = false;
-                                document.getElementById(`answer-${i}-correct`).type = 'radio';
-                                document.getElementById(`answer-${i}-correct`).name = 'multiple-choice-answer';
-                                document.getElementById(`answer-${i}-correct`).checked = false;
-                              }
-                            }
-                          }, 0);
-                        } else if (type === 'multi_select') {
-                          // Multiple answers - use checkboxes
-                          setAnswerCount(4);
-                          setTimeout(() => {
-                            for (let i = 1; i <= 4; i++) {
-                              if (document.getElementById(`answer-${i}-text`)) {
-                                document.getElementById(`answer-${i}-text`).value = '';
-                                document.getElementById(`answer-${i}-text`).disabled = false;
-                                document.getElementById(`answer-${i}-correct`).type = 'checkbox';
-                                document.getElementById(`answer-${i}-correct`).name = '';
-                                document.getElementById(`answer-${i}-correct`).checked = false;
-                              }
-                            }
-                          }, 0);
-                        } else {
-                          // Reset to checkboxes for other types
-                          setAnswerCount(4);
-                          setTimeout(() => {
-                            for (let i = 1; i <= answerCount; i++) {
-                              if (document.getElementById(`answer-${i}-text`)) {
-                                document.getElementById(`answer-${i}-text`).value = '';
-                                document.getElementById(`answer-${i}-text`).disabled = false;
-                                document.getElementById(`answer-${i}-correct`).type = 'checkbox';
-                                document.getElementById(`answer-${i}-correct`).name = '';
-                                document.getElementById(`answer-${i}-correct`).checked = false;
-                              }
-                            }
-                          }, 0);
-                        }
-                      }}
-                      style={{width: '100%', padding: '8px', border: '1px solid #ddd', borderRadius: '4px'}}
-                    >
-                      <option value="multiple_choice">Multiple Choice (Single Answer)</option>
-                      <option value="multi_select">Multiple Selection (Multiple Answers)</option>
-                      <option value="true_false">True or False</option>
-                      <option value="matching">Matching Type</option>
-                    </select>
-                  </div>
-                  
-                  <div style={{marginBottom: '15px'}}>
-                    <label style={{display: 'block', marginBottom: '5px', fontSize: '14px', fontWeight: '500'}}>
-                      Question Text *
-                    </label>
-                    <textarea
-                      placeholder="Enter your question..."
-                      rows="3"
-                      style={{width: '100%', padding: '10px', border: '1px solid #ddd', borderRadius: '4px', resize: 'vertical'}}
-                      id="new-question-text"
-                    />
-                  </div>
-                  
-                  {/* Multiple Choice / True False Answers */}
-                  <div id="answers-section" style={{marginBottom: '15px'}}>
-                    <label style={{display: 'block', marginBottom: '10px', fontSize: '14px', fontWeight: '500'}}>
-                      Answer Options (check correct answer)
-                    </label>
-                    {Array.from({ length: answerCount }, (_, i) => i + 1).map(num => (
-                      <div key={num} id={`answer-${num}-row`} style={{display: 'flex', gap: '10px', marginBottom: '8px', alignItems: 'center'}}>
-                        <input
-                          type="checkbox"
-                          id={`answer-${num}-correct`}
-                          style={{width: '20px', height: '20px'}}
-                        />
-                        <input
-                          type="text"
-                          placeholder={`Answer ${num}`}
-                          id={`answer-${num}-text`}
-                          style={{flex: 1, padding: '8px', border: '1px solid #ddd', borderRadius: '4px'}}
-                        />
-                        {num > 2 && document.getElementById('question-type')?.value === 'multiple_choice' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (answerCount > 2) {
-                                setAnswerCount(answerCount - 1);
-                              }
-                            }}
-                            style={{
-                              padding: '6px 10px',
-                              background: '#f44336',
-                              color: 'white',
-                              border: 'none',
-                              borderRadius: '4px',
-                              cursor: 'pointer',
-                              fontSize: '12px'
-                            }}
-                          >
-                            ✕
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                    {document.getElementById('question-type')?.value !== 'true_false' && (
-                      <button
-                        type="button"
-                        onClick={() => setAnswerCount(answerCount + 1)}
-                        style={{
-                          padding: '8px 16px',
-                          background: '#2196f3',
-                          color: 'white',
-                          border: 'none',
-                          borderRadius: '4px',
-                          cursor: 'pointer',
-                          fontSize: '13px',
-                          marginTop: '5px'
-                        }}
-                      >
-                        + Add Choice
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Matching Type Section */}
-                  <div id="matching-section" style={{display: 'none', marginBottom: '15px'}}>
-                    <label style={{display: 'block', marginBottom: '10px', fontSize: '14px', fontWeight: '500'}}>
-                      Matching Pairs (Items will be shuffled for students)
-                    </label>
-                    <p style={{fontSize: '12px', color: '#666', marginBottom: '10px'}}>
-                      Create terms (Column A) and their matching definitions (Column B). 
-                      Each term has a corresponding definition in the same row.
-                    </p>
-                    <div style={{marginBottom: '10px'}}>
-                      {[1, 2, 3, 4, 5].map(num => (
-                        <div key={num} style={{
-                          display: 'grid', 
-                          gridTemplateColumns: '30px 1fr 30px 1fr', 
-                          gap: '10px', 
-                          marginBottom: '10px',
-                          alignItems: 'center',
-                          padding: '10px',
-                          background: '#fff',
-                          borderRadius: '6px',
-                          border: '1px solid #e0e0e0'
-                        }}>
-                          <div style={{
-                            width: '24px',
-                            height: '24px',
-                            borderRadius: '50%',
-                            background: '#1976d2',
-                            color: 'white',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: '12px',
-                            fontWeight: 'bold'
-                          }}>
-                            {num}
-                          </div>
-                          <input
-                            type="text"
-                            placeholder={`Term ${num}`}
-                            id={`match-term-${num}`}
-                            style={{
-                              padding: '8px 12px',
-                              border: '1px solid #ddd',
-                              borderRadius: '4px',
-                              fontSize: '14px'
-                            }}
-                          />
-                          <div style={{
-                            fontSize: '16px',
-                            color: '#666',
-                            textAlign: 'center'
-                          }}>
-                            →
-                          </div>
-                          <input
-                            type="text"
-                            placeholder={`Definition ${num}`}
-                            id={`match-def-${num}`}
-                            style={{
-                              padding: '8px 12px',
-                              border: '1px solid #ddd',
-                              borderRadius: '4px',
-                              fontSize: '14px'
-                            }}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                    <div style={{
-                      padding: '10px',
-                      background: '#e3f2fd',
-                      borderRadius: '4px',
-                      fontSize: '13px',
-                      color: '#1565c0'
-                    }}>
-                      💡 Tip: Each term will automatically match with its corresponding definition in the same row. 
-                      Students will see shuffled options and must match them correctly.
-                    </div>
-                  </div>
-
+                
+                {/* Add Question Button - Moved to Bottom */}
+                <div style={{marginTop: '20px', textAlign: 'center'}}>
                   <button
                     onClick={() => {
-                      console.log('Add Question button clicked');
-                      
-                      const questionText = document.getElementById('new-question-text').value;
-                      const questionType = document.getElementById('question-type').value;
-                      
-                      console.log('Question text:', questionText);
-                      console.log('Question type:', questionType);
-                      
-                      if (!questionText.trim()) {
-                        alert('Please enter a question');
-                        return;
-                      }
-
-                      let newQuestion = {
-                        question_text: questionText,
-                        type: questionType,
+                      const newQuestion = {
+                        id: `temp-${Date.now()}`,
+                        question_text: '',
+                        type: 'multiple_choice',
                         points: 1,
-                        order: (editingQuiz.questions || []).length, // Set order based on current question count
-                        answers: []
+                        order: editingQuiz.questions?.length || 0,
+                        answers: [
+                          { id: `temp-ans-${Date.now()}-1`, answer_text: '', is_correct: false, order: 0 },
+                          { id: `temp-ans-${Date.now()}-2`, answer_text: '', is_correct: false, order: 1 }
+                        ]
                       };
-
-                      if (questionType === 'matching') {
-                        // Handle matching type
-                        const pairs = [];
-                        for (let i = 1; i <= 5; i++) {
-                          const term = document.getElementById(`match-term-${i}`).value;
-                          const def = document.getElementById(`match-def-${i}`).value;
-                          if (term.trim() && def.trim()) {
-                            pairs.push({
-                              term: term.trim(),
-                              definition: def.trim(),
-                              correct_match: i // Each term matches with its corresponding definition
-                            });
-                          }
-                        }
-                        
-                        if (pairs.length < 3) {
-                          alert('Please add at least 3 matching pairs');
-                          return;
-                        }
-                        
-                        newQuestion.matching_pairs = pairs;
-                        // Store as JSON string for the backend
-                        newQuestion.correct_answer = JSON.stringify(
-                          pairs.reduce((acc, pair, idx) => {
-                            acc[idx + 1] = idx + 1; // Term 1 matches Definition 1, etc.
-                            return acc;
-                          }, {})
-                        );
-                        newQuestion.answers = pairs.map((p, idx) => ({
-                          answer_text: `${p.term}||${p.definition}`,
-                          is_correct: true,
-                          order: idx
-                        }));
-                      } else {
-                        // Handle multiple choice and true/false
-                        const answers = [];
-                        let hasCorrect = false;
-                        
-                        for (let i = 1; i <= answerCount; i++) {
-                          const textEl = document.getElementById(`answer-${i}-text`);
-                          const correctEl = document.getElementById(`answer-${i}-correct`);
-                          if (textEl && correctEl) {
-                            const text = textEl.value;
-                            const isCorrect = correctEl.checked;
-                            if (text.trim()) {
-                              answers.push({ 
-                                answer_text: text, 
-                                is_correct: isCorrect,
-                                order: answers.length // Set order based on current answers count
-                              });
-                              if (isCorrect) hasCorrect = true;
-                            }
-                          }
-                        }
-
-                        if (answers.length < 2) {
-                          alert('Please add at least 2 answers');
-                          return;
-                        }
-                        if (!hasCorrect) {
-                          alert('Please mark at least one answer as correct');
-                          return;
-                        }
-                        
-                        newQuestion.answers = answers;
-                      }
-
-                      console.log('Adding new question:', newQuestion);
-                      console.log('Current questions:', editingQuiz.questions);
-
-                      setEditingQuiz({
-                        ...editingQuiz,
-                        questions: [...(editingQuiz.questions || []), newQuestion]
-                      });
-
-                      console.log('Question added successfully');
-
-                      // Clear form
-                      document.getElementById('new-question-text').value = '';
-                      if (questionType === 'matching') {
-                        for (let i = 1; i <= 5; i++) {
-                          document.getElementById(`match-term-${i}`).value = '';
-                          document.getElementById(`match-def-${i}`).value = '';
-                        }
-                      } else {
-                        for (let i = 1; i <= answerCount; i++) {
-                          const textEl = document.getElementById(`answer-${i}-text`);
-                          const correctEl = document.getElementById(`answer-${i}-correct`);
-                          if (textEl && correctEl) {
-                            textEl.value = '';
-                            textEl.disabled = false;
-                            correctEl.checked = false;
-                          }
-                        }
-                      }
-                      document.getElementById('question-type').value = 'multiple_choice';
-                      document.getElementById('answers-section').style.display = 'block';
-                      document.getElementById('matching-section').style.display = 'none';
-                      setAnswerCount(4); // Reset to 4 choices
+                      setEditingQuiz(prev => ({
+                        ...prev,
+                        questions: [...(prev.questions || []), newQuestion]
+                      }));
                     }}
                     className="btn-primary"
-                    style={{
-                      padding: '12px 24px',
-                      fontSize: '16px',
-                      fontWeight: 'bold',
-                      background: '#4caf50',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px'
-                    }}
                   >
-                    <Plus size={20} />
-                    Add Question to List
+                    <Plus size={16} />
+                    Add Question
                   </button>
                 </div>
               </div>
+            </div>
+            <div className="modal-footer">
+              <button onClick={() => {
+                setShowQuizBuilder(false);
+                setEditingQuiz(null);
+              }} className="btn-secondary">
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  if (!editingQuiz.title?.trim()) {
+                    alert('Please enter a quiz title');
+                    return;
+                  }
+                  if (!editingQuiz.questions || editingQuiz.questions.length === 0) {
+                    alert('Please add at least one question');
+                    return;
+                  }
 
-              {/* Save Quiz Button */}
-              <div style={{display: 'flex', gap: '10px', justifyContent: 'flex-end'}}>
-                <button
-                  onClick={() => {
-                    if (!editingQuiz.questions || editingQuiz.questions.length === 0) {
-                      alert('Please add at least one question');
+                  // Validate questions
+                  for (let i = 0; i < editingQuiz.questions.length; i++) {
+                    const q = editingQuiz.questions[i];
+                    if (!q.question_text?.trim()) {
+                      alert(`Question ${i + 1}: Please enter question text`);
                       return;
                     }
+                    if (q.type === 'matching') {
+                      if (!q.matching_pairs || q.matching_pairs.length < 2) {
+                        alert(`Question ${i + 1}: Please add at least 2 matching pairs`);
+                        return;
+                      }
+                    } else {
+                      if (!q.answers || q.answers.length < 2) {
+                        alert(`Question ${i + 1}: Please add at least 2 answers`);
+                        return;
+                      }
+                      const hasCorrect = q.answers.some(a => a.is_correct);
+                      if (!hasCorrect) {
+                        alert(`Question ${i + 1}: Please mark at least one answer as correct`);
+                        return;
+                      }
+                    }
+                  }
 
-                    // Save quiz via API
+                  try {
                     const quizData = {
-                      lesson_id: editingQuiz.lesson_id,
                       section_id: editingQuiz.section_id,
+                      lesson_id: editingQuiz.lesson_id,
                       title: editingQuiz.title,
                       description: editingQuiz.description || '',
-                      type: 'graded',
                       time_limit: editingQuiz.time_limit || null,
                       passing_score: editingQuiz.passing_score || 70,
                       max_attempts: editingQuiz.max_attempts || 3,
-                      show_correct_answers: true,
+                      show_correct_answers: editingQuiz.show_correct_answers ?? true,
                       randomize_questions: false,
                       is_published: true,
-                      questions: editingQuiz.questions
+                      questions: editingQuiz.questions.map((q, idx) => ({
+                        question_text: q.question_text,
+                        type: q.type,
+                        points: q.points || 1,
+                        order: idx,
+                        matching_pairs: q.type === 'matching' ? (q.matching_pairs || []) : [],
+                        answers: q.type === 'matching' ? [] : q.answers.map((a, aIdx) => ({
+                          answer_text: a.answer_text,
+                          is_correct: a.is_correct || false,
+                          order: aIdx
+                        }))
+                      }))
                     };
 
-                    console.log('💾 Saving quiz...');
-                    console.log('📋 editingQuiz object:', editingQuiz);
-                    console.log('🆔 editingQuiz.id:', editingQuiz.id);
-                    console.log('📝 Quiz ID type:', typeof editingQuiz.id);
-                    console.log('✅ Will use:', editingQuiz.id ? 'PUT (update)' : 'POST (create)');
-                    console.log('🔢 Total questions:', editingQuiz.questions.length);
-                    console.log('📊 Questions:', editingQuiz.questions);
-                    console.log('Quiz data:', quizData);
+                    console.log('💾 Saving quiz data:', quizData);
 
-                    // Check if updating existing quiz or creating new
-                    const apiCall = editingQuiz.id 
-                      ? api.put(`/quizzes/${editingQuiz.id}`, quizData)
-                      : api.post('/quizzes', quizData);
+                    let response;
+                    if (editingQuiz.id) {
+                      console.log('📝 Updating quiz ID:', editingQuiz.id);
+                      response = await api.put(`/quizzes/${editingQuiz.id}`, quizData);
+                    } else {
+                      console.log('✨ Creating new quiz');
+                      response = await api.post('/quizzes', quizData);
+                    }
 
-                    console.log('🌐 API Call:', editingQuiz.id ? `PUT /quizzes/${editingQuiz.id}` : 'POST /quizzes');
+                    console.log('✅ Quiz saved successfully:', response.data);
 
-                    apiCall
-                      .then((response) => {
-                        console.log('✅ Quiz saved successfully!', response.data);
-                        
-                        // Update editingQuiz with returned quiz data (including ID if newly created)
-                        if (!editingQuiz.id && response.data.id) {
-                          console.log('📝 New quiz created with ID:', response.data.id);
-                          setEditingQuiz({
-                            ...editingQuiz,
-                            id: response.data.id
-                          });
-                        }
-                        
-                        alert(`Quiz ${editingQuiz.id ? 'updated' : 'created'} successfully!`);
-                        setShowQuizBuilder(false);
-                        setEditingQuiz(null);
-                        queryClient.invalidateQueries(['course', slug]);
-                      })
-                      .catch(error => {
-                        console.error('❌ Error saving quiz:', error);
-                        alert('Error saving quiz: ' + (error.response?.data?.message || error.message));
-                      });
-                  }}
-                  className="btn-primary"
-                  style={{padding: '12px 24px'}}
-                >
-                  <Save size={18} />
-                  Save Quiz
-                </button>
-              </div>
+                    // Reload course modules to show new quiz
+                    await queryClient.invalidateQueries(['course-modules', course?.id]);
+                    await queryClient.refetchQueries(['course-modules', course?.id]);
+                    
+                    setShowQuizBuilder(false);
+                    setEditingQuiz(null);
+                    alert('✅ Quiz saved successfully!');
+                  } catch (error) {
+                    console.error('❌ Error saving quiz:', error);
+                    console.error('Error response:', error.response?.data);
+                    alert('Error saving quiz: ' + (error.response?.data?.message || error.message));
+                  }
+                }}
+                className="btn-primary"
+              >
+                <Save size={18} />
+                Save Quiz
+              </button>
             </div>
           </div>
         </div>

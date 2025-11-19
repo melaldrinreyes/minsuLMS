@@ -4,16 +4,37 @@ import { BookOpen, Clock, Award, TrendingUp, UserCheck, Download } from 'lucide-
 import api from '../lib/api';
 import './Dashboard.css';
 
+const API_BASE_URL = import.meta.env.VITE_API_URL?.replace('/api', '') || 'http://localhost:8000';
+
+// Helper to get full image URL
+const getImageUrl = (url) => {
+  if (!url) return '/placeholder.jpg';
+  if (url.startsWith('http')) return url;
+  if (url.startsWith('/storage')) return `${API_BASE_URL}${url}`;
+  return url;
+};
+
 function StudentDashboard() {
   const queryClient = useQueryClient();
   
-  const { data: dashboard, isLoading } = useQuery({
+  const { data: dashboard, isLoading, error } = useQuery({
     queryKey: ['dashboard'],
     queryFn: async () => {
+      console.log('=== FETCHING DASHBOARD DATA ===');
+      console.log('Token from localStorage:', localStorage.getItem('token'));
+      console.log('User from localStorage:', localStorage.getItem('user'));
+      
       const response = await api.get('/dashboard');
+      console.log('📚 Dashboard response:', response.data);
       return response.data;
     },
   });
+
+  // Log any errors
+  if (error) {
+    console.error('📚 Enrollment data error:', error);
+    console.error('📚 Error response:', error.response);
+  }
 
   const generateCertificateMutation = useMutation({
     mutationFn: async (enrollmentId) => {
@@ -32,6 +53,32 @@ function StudentDashboard() {
 
   if (isLoading) {
     return <div className="loading">Loading dashboard...</div>;
+  }
+
+  if (error) {
+    return (
+      <div className="dashboard">
+        <div className="error-container" style={{
+          padding: '20px',
+          background: '#fee',
+          border: '1px solid #fcc',
+          borderRadius: '8px',
+          margin: '20px 0'
+        }}>
+          <h2>⚠️ Authentication Error</h2>
+          <p>Unable to load dashboard data. Please try logging out and logging back in.</p>
+          <pre style={{
+            background: '#fafafa',
+            padding: '10px',
+            borderRadius: '4px',
+            overflow: 'auto',
+            fontSize: '12px'
+          }}>
+            {JSON.stringify(error.response?.data || error.message, null, 2)}
+          </pre>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -80,7 +127,7 @@ function StudentDashboard() {
               {dashboard.enrollments.map((enrollment) => (
                 <div key={enrollment.id} className="course-card">
                   <img
-                    src={enrollment.course.thumbnail_url || '/placeholder.jpg'}
+                    src={getImageUrl(enrollment.course.thumbnail_url)}
                     alt={enrollment.course.title}
                     className="course-thumbnail"
                   />

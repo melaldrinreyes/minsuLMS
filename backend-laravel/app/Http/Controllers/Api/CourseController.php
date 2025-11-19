@@ -26,7 +26,12 @@ class CourseController extends Controller
             $user = \Laravel\Sanctum\PersonalAccessToken::findToken($request->bearerToken())?->tokenable;
         }
 
-        $query = Course::with(['certification', 'modules'])
+        $query = Course::with([
+            'certification', 
+            'modules.lessons.sections' => function($query) {
+                $query->where('is_published', true)->orderBy('order');
+            }
+        ])
             ->withCount('enrollments');
 
         // For public browsing, show only published courses
@@ -103,6 +108,7 @@ class CourseController extends Controller
             'difficulty_level' => 'required|in:Beginner,Intermediate,Advanced',
             'estimated_hours' => 'nullable|integer',
             'thumbnail_url' => 'nullable|string',
+            'thumbnail_file' => 'nullable|image|mimes:jpeg,jpg,png,gif,webp|max:5120', // Max 5MB
             'video_intro_url' => 'nullable|string',
             'materials.*' => 'nullable|file|mimes:pdf,doc,docx,ppt,pptx,xls,xlsx,txt,zip,rar',
         ]);
@@ -110,6 +116,15 @@ class CourseController extends Controller
         // If no instructor is specified and user is an instructor, assign to them
         if (!isset($validated['instructor_id']) && $request->user()->role === 'instructor') {
             $validated['instructor_id'] = $request->user()->id;
+        }
+
+        // Handle thumbnail image upload
+        if ($request->hasFile('thumbnail_file')) {
+            $file = $request->file('thumbnail_file');
+            $filename = time() . '_' . str_replace(' ', '_', $file->getClientOriginalName());
+            $path = $file->storeAs('thumbnails', $filename, 'public');
+            $validated['thumbnail_url'] = '/storage/' . $path;
+            unset($validated['thumbnail_file']);
         }
 
         // Handle materials upload
@@ -147,10 +162,20 @@ class CourseController extends Controller
             'difficulty_level' => 'sometimes|in:Beginner,Intermediate,Advanced',
             'estimated_hours' => 'nullable|integer',
             'thumbnail_url' => 'nullable|string',
+            'thumbnail_file' => 'nullable|image|mimes:jpeg,jpg,png,gif,webp|max:5120', // Max 5MB
             'video_intro_url' => 'nullable|string',
             'materials.*' => 'nullable|file|mimes:pdf,doc,docx,ppt,pptx,xls,xlsx,txt,zip,rar',
             'is_published' => 'sometimes|boolean',
         ]);
+
+        // Handle thumbnail image upload
+        if ($request->hasFile('thumbnail_file')) {
+            $file = $request->file('thumbnail_file');
+            $filename = time() . '_' . str_replace(' ', '_', $file->getClientOriginalName());
+            $path = $file->storeAs('thumbnails', $filename, 'public');
+            $validated['thumbnail_url'] = '/storage/' . $path;
+            unset($validated['thumbnail_file']);
+        }
 
         // Handle materials upload
         if ($request->hasFile('materials')) {

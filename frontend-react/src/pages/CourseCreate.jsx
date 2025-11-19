@@ -39,6 +39,7 @@ function CourseCreate() {
     difficulty_level: 'Beginner',
     estimated_hours: '',
     thumbnail_url: '',
+    thumbnail_file: null, // Add thumbnail file
     materials: [],
     is_published: true,
   });
@@ -51,7 +52,9 @@ function CourseCreate() {
           data.materials.forEach(file => {
             formData.append('materials[]', file);
           });
-        } else if (key !== 'materials') {
+        } else if (key === 'thumbnail_file' && data.thumbnail_file) {
+          formData.append('thumbnail_file', data.thumbnail_file);
+        } else if (key !== 'materials' && key !== 'thumbnail_file') {
           formData.append(key, data[key]);
         }
       });
@@ -253,15 +256,49 @@ function CourseCreate() {
         </div>
 
         <div className="form-group">
-          <label htmlFor="thumbnail_url">Thumbnail URL</label>
-          <input
-            type="url"
-            id="thumbnail_url"
-            name="thumbnail_url"
-            value={formData.thumbnail_url}
-            onChange={handleChange}
-            placeholder="https://example.com/image.jpg"
-          />
+          <label htmlFor="thumbnail_url">Thumbnail Image</label>
+          <div style={{marginBottom: '10px'}}>
+            <input
+              type="file"
+              id="thumbnail_file"
+              name="thumbnail_file"
+              accept="image/*"
+              onChange={(e) => {
+                const file = e.target.files[0];
+                if (file) {
+                  setFormData({...formData, thumbnail_file: file, thumbnail_url: ''});
+                }
+              }}
+            />
+            <small style={{display: 'block', marginTop: '5px', color: '#666'}}>
+              Upload an image file (JPG, PNG, GIF, etc.)
+            </small>
+          </div>
+          
+          <div style={{marginTop: '15px', paddingTop: '15px', borderTop: '1px solid #e0e0e0'}}>
+            <label style={{fontSize: '14px', color: '#666', marginBottom: '5px', display: 'block'}}>
+              Or enter image URL:
+            </label>
+            <input
+              type="url"
+              id="thumbnail_url"
+              name="thumbnail_url"
+              value={formData.thumbnail_url}
+              onChange={(e) => {
+                setFormData({...formData, thumbnail_url: e.target.value, thumbnail_file: null});
+              }}
+              placeholder="https://example.com/image.jpg"
+              disabled={!!formData.thumbnail_file}
+            />
+          </div>
+          
+          {formData.thumbnail_file && (
+            <div style={{marginTop: '10px', padding: '10px', background: '#f0f9ff', borderRadius: '4px'}}>
+              <small style={{color: '#0369a1'}}>
+                ✓ Image file selected: {formData.thumbnail_file.name}
+              </small>
+            </div>
+          )}
         </div>
 
         <div className="form-group">
